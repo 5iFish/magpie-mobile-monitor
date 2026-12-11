@@ -1,0 +1,131 @@
+name: Signed Android release
+
+on:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: read
+
+env:
+  FLUTTER_VERSION: '3.50.2'
+  ANDROID_COMPILE_SDK: '36'
+  ANDROID_BUILD_TOOLS_VERSION: '36.0.0'
+  ANDROID_NDK_VERSION: '28.2.13676358'
+  ANDROID_CMAKE_VERSION: '3.22.1'
+
+jobs:
+  verify:
+    uses: ./.github/workflows/ci.yml
+    permissions:
+      contents: read
+
+  release:
+    name: Build and publish signed APK
+    needs: verify
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    environment: mobile-release
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ github.ref }}
+          persist-credentials: false
+      - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          channel: stable
+          cache: true
+      - name: Install pinned Android SDK tools
+        shell: bash
+        run: |
+          set -euo pipefail
+          : "${ANDROID_HOME:?ANDROID_HOME is not set}"
+          sdkmanager="$(command -v sdkmanager || true)"
+          if [ -z "$sdkmanager" ]; then
+            sdkmanager="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          fi
+          test -x "$sdkmanager"
+          "$sdkmanager" --sdk_root="$ANDROID_HOME" --install \
+            "platform-tools" \
+            "platforms;android-${ANDROID_COMPILE_SDK}" \
+            "build-tools;${ANDROID_BUILD_TOOLS_VERSION}" \
+            "ndk;${ANDROID_NDK_VERSION}" \
+            "cmake;${ANDROID_CMAKE_VERSION}"
+          test -x "$ANDROID_HOME/build-tools/${ANDROID_BUILD_TOOLS_VERSION}/apksigner"
+      - name: Confirm tag matches the app version
+        shell: bash
+        env:
+          RELEASE_TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          version="$(sed -nE 's/^version:[[:space:]]*([0-9]+\.[0-9]+\.[0-9]+)(\+[0-9]+)?[[:space:]]*$/\1/p' pubspec.yaml)"
+          test -n "$version"
+          test "$RELEASE_TAG" = "v$version"
+      - run: flutter pub get
+      - name: Build the signed release APK
+        env:
+          MAGPIE_MOBILE_RELEASE_KEYSTORE_BASE64: ${{ secrets.MAGPIE_MOBILE_RELEASE_KEYSTORE_BASE64 }}
+          MAGPIE_MOBILE_RELEASE_KEY_PASSWORD: ${{ secrets.MAGPIE_MOBILE_RELEASE_KEY_PASSWORD }}
+          MAGPIE_MOBILE_RELEASE_KEY_ALIAS: ${{ secrets.MAGPIE_MOBILE_RELEASE_KEY_ALIAS }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -n "$MAGPIE_MOBILE_RELEASE_KEYSTORE_BASE64"
+          test -n "$MAGPIE_MOBILE_RELEASE_KEY_PASSWORD"
+          test -n "$MAGPIE_MOBILE_RELEASE_KEY_ALIAS"
+          flutter build apk --release --no-pub --target-platform android-arm,android-arm64,android-x64
+      - name: Verify APK ABI, signature, and checksum
+        env:
+          RELEASE_CERT_SHA256: ff2fee80a8a655eb2995153242a60962340d0295368ace9e34e51c3bfff0a6ff
+        shell: bash
+        run: |
+          set -euo pipefail
+          apk=build/app/outputs/flutter-apk/app-release.apk
+          aapt="$ANDROID_HOME/build-tools/${ANDROID_BUILD_TOOLS_VERSION}/aapt"
+          apksigner="$ANDROID_HOME/build-tools/${ANDROID_BUILD_TOOLS_VERSION}/apksigner"
+          test -f "$apk"
+          test -x "$aapt"
+          test -x "$apksigner"
+
+          badging="$RUNNER_TEMP/apk-badging.txt"
+          "$aapt" dump badging "$apk" | tee "$badging"
+          version_line="$(sed -nE 's/^version:[[:space:]]*([0-9]+\.[0-9]+\.[0-9]+)\+([0-9]+)[[:space:]]*$/\1 \2/p' pubspec.yaml)"
+          test -n "$version_line"
+          read -r version_name version_code <<< "$version_line"
+          grep -F "package: name='com.magpie.mobilemonitor' versionCode='$version_code' versionName='$version_name'" "$badging"
+          for abi in armeabi-v7a arm64-v8a x86_64; do
+            grep -Eq "native-code:.*'$abi'" "$badging"
+          done
+
+          signature="$RUNNER_TEMP/apksigner-verify.txt"
+          "$apksigner" verify --verbose --print-certs "$apk" 2>&1 | tee "$signature"
+          grep -Eq '^Verified using v[23] scheme.*: true$' "$signature"
+          grep -Eq '^Number of signers: 1$' "$signature"
+          apk_cert_sha256="$(sed -nE 's/^Signer #1 certificate SHA-256 digest: ([[:xdigit:]:]+)$/\1/p' "$signature" | tr -d ':' | tr '[:upper:]' '[:lower:]')"
+          test "$apk_cert_sha256" = "$RELEASE_CERT_SHA256"
+
+          apk_dir="$(dirname "$apk")"
+          apk_name="$(basename "$apk")"
+          (
+            cd "$apk_dir"
+            sha256sum "$apk_name" > "$apk_name.sha256"
+            sha256sum -c "$apk_name.sha256"
+          )
+      - uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2
+        with:
+          tag_name: ${{ github.ref_name }}
+          generate_release_notes: true
+          fail_on_unmatched_files: true
+          files: |
+            build/app/outputs/flutter-apk/app-release.apk
+            build/app/outputs/flutter-apk/app-release.apk.sha256
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

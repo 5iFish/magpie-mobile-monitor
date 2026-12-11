@@ -1,0 +1,11 @@
+<resources>
+    <color name="widget_accent">#5C509D</color>
+    <color name="widget_ink">#25242B</color>
+    <color name="widget_muted">#615D6A</color>
+    <color name="widget_paper">#FAF9FD</color>
+    <color name="widget_editor_canvas">#F4F4F7</color>
+    <color name="widget_editor_surface">#FFFFFF</color>
+    <color name="widget_editor_selected">#EEEBFA</color>
+    <color name="widget_editor_line">#E2E0EA</color>
+    <color name="widget_editor_on_accent">#FFFFFF</color>
+</resources>

@@ -1,0 +1,1191 @@
+import 'dart:convert';
+
+import 'package:material_ui/material_ui.dart';
+
+import '../app_copy.dart';
+import '../app_theme.dart';
+import '../connections/remote_instance.dart';
+import 'dashboard_preferences.dart';
+import '../routes/route_attempt_path.dart';
+
+import '../routes/route_monitor_state.dart';
+import '../usage/usage_models.dart';
+import '../usage/quota_follow_preferences.dart';
+
+class MonitorPage extends StatelessWidget {
+  const MonitorPage({
+    super.key,
+    required this.instance,
+    required this.routeState,
+    required this.summary,
+    required this.quotas,
+    required this.quotaObservedAt,
+    required this.isSynchronizing,
+    required this.isStale,
+    required this.lastUpdatedAt,
+    required this.onRefresh,
+    required this.onRouteSelected,
+    required this.onAddGateway,
+    this.onManageGateways,
+    this.onQuotas,
+    this.showAddAction = false,
+    this.dashboard = DashboardPreferences.defaults,
+    this.follows = const QuotaFollowPreferences(),
+    this.hideProviderAliases = false,
+  });
+
+  final RemoteInstance? instance;
+  final RouteMonitorState routeState;
+  final UsageSummary? summary;
+  final List<ProviderQuota> quotas;
+  final DateTime? quotaObservedAt;
+  final bool isSynchronizing;
+  final bool isStale;
+  final DateTime? lastUpdatedAt;
+  final Future<void> Function() onRefresh;
+  final ValueChanged<String> onRouteSelected;
+  final VoidCallback onAddGateway;
+  final VoidCallback? onManageGateways;
+  final VoidCallback? onQuotas;
+  final bool showAddAction;
+  final DashboardPreferences dashboard;
+  final QuotaFollowPreferences follows;
+  final bool hideProviderAliases;
+
+  @override
+  Widget build(BuildContext context) {
+    if (instance == null) return _GatewayEmptyState(onAddGateway: onAddGateway);
+    final active = routeState.activeRoutes.values.toList()
+      ..sort((a, b) {
+        final left = a.current.time;
+        final right = b.current.time;
+        if (left == null || right == null) return 0;
+        return right.compareTo(left);
+      });
+    final moduleContent = <DashboardModule, List<Widget>>{
+      DashboardModule.activeRoutes: [
+        _SectionHeading(
+          title: AppCopy.active,
+          trailing: _CountIndicator(routeState.activeCount),
+        ),
+        const SizedBox(height: 12),
+        if (active.isEmpty)
+          const _IdleLine()
+        else ...[
+          _FeaturedRoute(
+            route: active.first,
+            onTap: () => onRouteSelected(active.first.current.id),
+          ),
+          for (final route in active.skip(1))
+            _SecondaryRoute(
+              route: route,
+              onTap: () => onRouteSelected(route.current.id),
+            ),
+        ],
+        if (routeState.recentRoutes.isNotEmpty) ...[
+          const SizedBox(height: 28),
+          const _SectionHeading(title: '最近请求'),
+          const SizedBox(height: 8),
+          for (final route in routeState.recentRoutes.take(4))
+            _RecentRouteRow(
+              route: route,
+              onTap: () => onRouteSelected(route.current.id),
+            ),
+        ],
+      ],
+      DashboardModule.tokenUsage: [
+        _TokenReading(summary: summary, isSynchronizing: isSynchronizing),
+      ],
+      DashboardModule.quotas: [
+        QuotaReadings(
+          quotas: quotas,
+          observedAt: quotaObservedAt,
+          gatewayId: instance!.id,
+          follows: follows,
+          isStale: isStale,
+          hideProviderAliases: hideProviderAliases,
+        ),
+        if (onQuotas != null && quotas.isNotEmpty)
+          Align(
+            alignment: Alignment.centerRight,
+            child: TextButton(onPressed: onQuotas, child: const Text('全部额度窗口')),
+          ),
+      ],
+    };
+    final visibleModules = dashboard.order
+        .where(dashboard.isVisible)
+        .toList(growable: false);
+    return RefreshIndicator.adaptive(
+      onRefresh: onRefresh,
+      child: CustomScrollView(
+        physics: const AlwaysScrollableScrollPhysics(),
+        slivers: [
+          SliverPadding(
+            padding: const EdgeInsets.fromLTRB(20, 12, 20, 28),
+            sliver: SliverList.list(
+              children: [
+                _MonitorMasthead(
+                  instance: instance!,
+                  isStale: isStale,
+                  isSynchronizing: isSynchronizing,
+                  lastUpdatedAt: lastUpdatedAt,
+                  onManageGateways: onManageGateways,
+                  showAddAction: showAddAction,
+                ),
+                const SizedBox(height: 30),
+                for (var index = 0; index < visibleModules.length; index++) ...[
+                  if (index > 0) const SizedBox(height: 30),
+                  ...moduleContent[visibleModules[index]]!,
+                ],
+                const SizedBox(height: 28),
+                const _BrowserAvailabilityLine(),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _MonitorMasthead extends StatelessWidget {
+  const _MonitorMasthead({
+    required this.instance,
+    required this.isStale,
+    required this.isSynchronizing,
+    required this.lastUpdatedAt,
+    required this.onManageGateways,
+    required this.showAddAction,
+  });
+
+  final RemoteInstance instance;
+  final bool isStale;
+  final bool isSynchronizing;
+  final DateTime? lastUpdatedAt;
+  final VoidCallback? onManageGateways;
+  final bool showAddAction;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final status = isStale
+        ? AppCopy.gatewayOffline
+        : isSynchronizing
+        ? AppCopy.reconnecting
+        : AppCopy.connected;
+    final statusColor = isStale || isSynchronizing
+        ? AppColors.amber
+        : AppColors.green;
+    return Row(
+      children: [
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(AppCopy.productName, style: theme.textTheme.titleLarge),
+              const SizedBox(height: 10),
+              Wrap(
+                spacing: 7,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: [
+                  Container(
+                    width: 7,
+                    height: 7,
+                    decoration: BoxDecoration(
+                      color: statusColor,
+                      shape: BoxShape.circle,
+                    ),
+                  ),
+                  Text(
+                    status,
+                    style: theme.textTheme.bodySmall?.copyWith(
+                      color: statusColor,
+                    ),
+                  ),
+                  Text('·', style: theme.textTheme.bodySmall),
+                  Text(instance.name, style: theme.textTheme.bodySmall),
+                ],
+              ),
+              const SizedBox(height: 4),
+              Text(
+                lastUpdatedAt == null
+                    ? '等待首次读取'
+                    : '更新于 ${_relativeTime(lastUpdatedAt!)}',
+                style: theme.textTheme.bodySmall?.copyWith(
+                  color: AppColors.quiet,
+                ),
+              ),
+            ],
+          ),
+        ),
+        if (onManageGateways != null)
+          IconButton(
+            onPressed: onManageGateways,
+            tooltip: showAddAction ? '添加网关' : '切换网关',
+            icon: const Icon(Icons.swap_horiz_rounded, size: 23),
+            style: IconButton.styleFrom(
+              foregroundColor: AppColors.secondary,
+              backgroundColor: Theme.of(context).brightness == Brightness.dark
+                  ? AppColors.darkPaper
+                  : AppColors.paper,
+              minimumSize: const Size(48, 48),
+            ),
+          ),
+      ],
+    );
+  }
+}
+
+class _SectionHeading extends StatelessWidget {
+  const _SectionHeading({required this.title, this.trailing});
+  final String title;
+  final Widget? trailing;
+
+  @override
+  Widget build(BuildContext context) => Row(
+    crossAxisAlignment: CrossAxisAlignment.center,
+    children: [
+      Text(
+        title,
+        style: Theme.of(context).textTheme.titleMedium?.copyWith(fontSize: 17),
+      ),
+      const Spacer(),
+      ?trailing,
+    ],
+  );
+}
+
+class _CountIndicator extends StatelessWidget {
+  const _CountIndicator(this.count);
+  final int count;
+
+  @override
+  Widget build(BuildContext context) => Text(
+    count.toString().padLeft(2, '0'),
+    style: Theme.of(context).textTheme.bodySmall?.copyWith(
+      color: AppColors.violet,
+      fontFeatures: const [FontFeature.tabularFigures()],
+    ),
+  );
+}
+
+class _IdleLine extends StatelessWidget {
+  const _IdleLine();
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 16),
+      decoration: BoxDecoration(
+        color: theme.colorScheme.surface,
+        borderRadius: BorderRadius.circular(14),
+      ),
+      child: Row(
+        children: [
+          const Icon(
+            Icons.horizontal_rule_rounded,
+            color: AppColors.quiet,
+            size: 20,
+          ),
+          const SizedBox(width: 12),
+          Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(AppCopy.idle, style: theme.textTheme.titleMedium),
+              const SizedBox(height: 2),
+              Text(AppCopy.noActiveRoutes, style: theme.textTheme.bodySmall),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _FeaturedRoute extends StatelessWidget {
+  const _FeaturedRoute({required this.route, required this.onTap});
+  final ObservedRoute route;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) => Material(
+    color: Theme.of(context).colorScheme.surface,
+    borderRadius: BorderRadius.circular(18),
+    child: InkWell(
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(18),
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: RouteAttemptPath(key: ValueKey(route.current.id), route: route),
+      ),
+    ),
+  );
+}
+
+class _SecondaryRoute extends StatelessWidget {
+  const _SecondaryRoute({required this.route, required this.onTap});
+  final ObservedRoute route;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return Material(
+      color: Colors.transparent,
+      child: InkWell(
+        onTap: onTap,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(vertical: 13, horizontal: 5),
+          child: Row(
+            children: [
+              const Icon(Icons.circle, size: 8, color: AppColors.violet),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      route.current.agent,
+                      style: theme.textTheme.bodyMedium?.copyWith(
+                        fontWeight: FontWeight.w500,
+                      ),
+                    ),
+                    Text(
+                      route.current.model ?? '模型未提供',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: theme.textTheme.bodySmall,
+                    ),
+                  ],
+                ),
+              ),
+              Text(
+                route.current.provider?.toUpperCase() ?? '—',
+                style: theme.textTheme.bodySmall,
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _TokenReading extends StatelessWidget {
+  const _TokenReading({required this.summary, required this.isSynchronizing});
+  final UsageSummary? summary;
+  final bool isSynchronizing;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Row(
+          children: [
+            const Expanded(child: _SectionHeading(title: AppCopy.todayTokens)),
+            if (isSynchronizing)
+              Text(
+                AppCopy.syncPending,
+                style: theme.textTheme.bodySmall?.copyWith(
+                  color: AppColors.amber,
+                ),
+              ),
+          ],
+        ),
+        const SizedBox(height: 8),
+        Text(
+          summary == null ? '—' : _formatTokens(summary!.allTokens),
+          style: theme.textTheme.headlineMedium?.copyWith(
+            color: Theme.of(context).brightness == Brightness.dark
+                ? Colors.white
+                : AppColors.ink,
+            fontFeatures: const [FontFeature.tabularFigures()],
+          ),
+          semanticsLabel: summary == null
+              ? '今日 Token 暂无读数'
+              : '今日累计 ${summary!.allTokens} Token',
+        ),
+        const SizedBox(height: 13),
+        if (summary == null)
+          Text('连接后显示已结算用量', style: theme.textTheme.bodySmall)
+        else
+          Wrap(
+            spacing: 18,
+            runSpacing: 8,
+            children: [
+              _TokenPart(label: '输入', value: summary!.input),
+              _TokenPart(label: '输出', value: summary!.output),
+              _TokenPart(
+                label: AppCopy.cacheTokens,
+                value: summary!.cacheTokens,
+              ),
+            ],
+          ),
+      ],
+    );
+  }
+}
+
+class _TokenPart extends StatelessWidget {
+  const _TokenPart({required this.label, required this.value});
+  final String label;
+  final int value;
+
+  @override
+  Widget build(BuildContext context) => Text.rich(
+    TextSpan(
+      children: [
+        TextSpan(
+          text: '$label  ',
+          style: Theme.of(context).textTheme.bodySmall,
+        ),
+        TextSpan(
+          text: _formatTokens(value),
+          style: Theme.of(context).textTheme.bodySmall?.copyWith(
+            color: AppColors.ink,
+            fontFeatures: const [FontFeature.tabularFigures()],
+            fontWeight: FontWeight.w500,
+          ),
+        ),
+      ],
+    ),
+  );
+}
+
+class QuotaReadings extends StatelessWidget {
+  const QuotaReadings({
+    super.key,
+    required this.quotas,
+    required this.observedAt,
+    required this.isStale,
+    this.expanded = false,
+    this.gatewayId,
+    this.follows = const QuotaFollowPreferences(),
+    this.hideProviderAliases = false,
+  });
+  final List<ProviderQuota> quotas;
+  final DateTime? observedAt;
+  final bool isStale;
+  final bool expanded;
+  final String? gatewayId;
+  final QuotaFollowPreferences follows;
+  final bool hideProviderAliases;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final gateway = gatewayId;
+    final watchedIds = gateway == null
+        ? const <String>{}
+        : follows.forGateway(gateway);
+    final watched = <ProviderQuota>{
+      if (gateway != null && watchedIds.isNotEmpty)
+        for (final q in quotas)
+          if (watchedIds.contains(QuotaFollowPreferences.identity(gateway, q)))
+            q,
+    };
+    final suppliers = _quotaSuppliers(quotas);
+    final summaries =
+        <({String title, _QuotaReading reading, bool followed})>[];
+    if (!expanded) {
+      for (final supplier in suppliers) {
+        final matching = supplier.quotas.where(watched.contains).toList();
+        final reading = _strictestReading(
+          matching.isEmpty ? supplier.quotas : matching,
+        );
+        if (reading != null) {
+          summaries.add((
+            title: _quotaSupplierName(
+              supplier.quotas.first,
+              hideProviderAliases,
+            ),
+            reading: reading,
+            followed: matching.isNotEmpty,
+          ));
+        }
+      }
+      summaries.sort(
+        (a, b) => a.followed == b.followed
+            ? _compareQuotaReadings(a.reading, b.reading)
+            : (a.followed ? -1 : 1),
+      );
+    }
+    final sections = expanded && watched.isNotEmpty
+        ? [
+            (
+              title: '已关注',
+              suppliers: _quotaSuppliers(
+                quotas.where(watched.contains).toList(),
+              ),
+            ),
+            (
+              title: '其他额度',
+              suppliers: _quotaSuppliers(
+                quotas.where((q) => !watched.contains(q)).toList(),
+              ),
+            ),
+          ]
+        : [(title: '', suppliers: suppliers)];
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Row(
+          children: [
+            const Expanded(child: _SectionHeading(title: AppCopy.quotas)),
+            if (isStale)
+              Text(
+                '读数可能已过期',
+                style: theme.textTheme.bodySmall?.copyWith(
+                  color: AppColors.amber,
+                ),
+              )
+            else if (observedAt != null)
+              Text(
+                '读取于 ${_relativeTime(observedAt!)}',
+                style: theme.textTheme.bodySmall?.copyWith(
+                  color: AppColors.quiet,
+                ),
+              ),
+          ],
+        ),
+        const SizedBox(height: 10),
+        if (suppliers.isEmpty)
+          Padding(
+            padding: const EdgeInsets.symmetric(vertical: 9),
+            child: Text('远端没有可用额度读数', style: theme.textTheme.bodySmall),
+          )
+        else if (!expanded)
+          for (final summary in summaries)
+            _QuotaLine(
+              quota: summary.reading.quota,
+              window: summary.reading.window,
+              hideProviderAlias: hideProviderAliases,
+              title: summary.title,
+              showAccountAlias: true,
+              followed: summary.followed,
+            )
+        else
+          for (final section in sections) ...[
+            if (section.title.isNotEmpty && section.suppliers.isNotEmpty)
+              Padding(
+                padding: const EdgeInsets.only(top: 15),
+                child: Text(section.title, style: theme.textTheme.titleMedium),
+              ),
+            for (final supplier in section.suppliers)
+              _QuotaSupplierCard(
+                supplier: supplier,
+                hideProviderAliases: hideProviderAliases,
+              ),
+          ],
+      ],
+    );
+  }
+}
+
+class _QuotaSupplierGroup {
+  _QuotaSupplierGroup(this.id);
+
+  final String id;
+  final List<ProviderQuota> quotas = [];
+}
+
+class _QuotaAccountGroup {
+  _QuotaAccountGroup(this.id, this.quota);
+
+  final String id;
+  final ProviderQuota quota;
+  final List<_QuotaPoolGroup> pools = [];
+  final List<_QuotaReading> unpooled = [];
+}
+
+class _QuotaPoolGroup {
+  _QuotaPoolGroup(this.pool, this.aside);
+
+  final String pool;
+  final bool aside;
+  final List<_QuotaReading> readings = [];
+}
+
+class _QuotaReading {
+  _QuotaReading(this.quota, this.window);
+
+  final ProviderQuota quota;
+  final QuotaWindow window;
+}
+
+List<_QuotaSupplierGroup> _quotaSuppliers(List<ProviderQuota> quotas) {
+  final suppliers = <String, _QuotaSupplierGroup>{};
+  for (final quota in quotas) {
+    if (quota.windows.isEmpty) continue;
+    final id = quota.provider.trim().isEmpty
+        ? quota.name.trim()
+        : quota.provider.trim();
+    if (id.isEmpty) continue;
+    suppliers.putIfAbsent(id, () => _QuotaSupplierGroup(id)).quotas.add(quota);
+  }
+  return suppliers.values.toList();
+}
+
+_QuotaReading? _strictestReading(List<ProviderQuota> quotas) {
+  final readings = [
+    for (final quota in quotas)
+      for (final window in quota.windows) _QuotaReading(quota, window),
+  ];
+  _QuotaReading? strictest;
+  for (final reading in readings) {
+    final remaining = reading.window.remainingPercent;
+    if (remaining != null &&
+        (strictest?.window.remainingPercent == null ||
+            remaining < strictest!.window.remainingPercent!)) {
+      strictest = reading;
+    }
+  }
+  if (strictest != null) return strictest;
+  for (final reading in readings) {
+    if (reading.window.unlimited ||
+        reading.window.textOnly && reading.window.display != null) {
+      return reading;
+    }
+  }
+  return readings.firstOrNull;
+}
+
+List<_QuotaAccountGroup> _quotaAccounts(_QuotaSupplierGroup supplier) {
+  final accounts = <String, _QuotaAccountGroup>{};
+  for (final quota in supplier.quotas) {
+    final account = quota.account.trim();
+    final id = jsonEncode([
+      quota.provider.trim(),
+      quota.kind,
+      quota.from,
+      account,
+      if (account.isEmpty) identityHashCode(quota),
+    ]);
+    final group = accounts.putIfAbsent(id, () => _QuotaAccountGroup(id, quota));
+    for (final window in quota.windows) {
+      final pool = window.pool?.trim();
+      if (pool == null || pool.isEmpty) {
+        group.unpooled.add(_QuotaReading(quota, window));
+        continue;
+      }
+      final aside = window.aside;
+      var poolGroup = group.pools.cast<_QuotaPoolGroup?>().firstWhere(
+        (entry) => entry!.pool == pool && entry.aside == aside,
+        orElse: () => null,
+      );
+      if (poolGroup == null) {
+        poolGroup = _QuotaPoolGroup(pool, aside);
+        group.pools.add(poolGroup);
+      }
+      // A pool groups the models visually but does not merge their readings:
+      // each model and each reported period keeps its own bar.
+      poolGroup.readings.add(_QuotaReading(quota, window));
+    }
+  }
+  for (final account in accounts.values) {
+    account.unpooled.sort(_compareQuotaReadings);
+    for (final pool in account.pools) {
+      pool.readings.sort(_compareQuotaReadings);
+    }
+  }
+  return accounts.values.toList();
+}
+
+String _poolWindowLabel(QuotaWindow window) {
+  final prefix = '${window.pool} · ';
+  return window.name.startsWith(prefix)
+      ? window.name.substring(prefix.length)
+      : window.name;
+}
+
+int _compareQuotaReadings(_QuotaReading left, _QuotaReading right) {
+  final a = left.window.remainingPercent;
+  final b = right.window.remainingPercent;
+  if (a == null) return b == null ? 0 : 1;
+  if (b == null) return -1;
+  return a.compareTo(b);
+}
+
+String _quotaSupplierName(ProviderQuota quota, bool hideAccount) {
+  final name = quota.name.trim();
+  if (name.isEmpty ||
+      hideAccount && name == quota.account.trim() ||
+      RegExp(r'[^\s·<>]+@[^\s·<>]+').hasMatch(name)) {
+    return quota.provider.isEmpty ? '供应商' : quota.provider;
+  }
+  return name;
+}
+
+String _quotaAccountName(ProviderQuota quota, bool hideProviderAlias) {
+  final account = quota.account.trim();
+  if (account.isEmpty || account == quota.name.trim()) return '账号';
+  return hideProviderAlias ? '账号已隐藏' : account;
+}
+
+String _remainingLabel(QuotaWindow window) {
+  if (window.unlimited) return '不限量';
+  if (window.textOnly) return window.display ?? '—';
+  final remaining = window.remainingPercent;
+  return remaining == null ? AppCopy.unknownQuota : '${remaining.round()}%';
+}
+
+class _QuotaSupplierCard extends StatelessWidget {
+  const _QuotaSupplierCard({
+    required this.supplier,
+    required this.hideProviderAliases,
+  });
+
+  final _QuotaSupplierGroup supplier;
+  final bool hideProviderAliases;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return Container(
+      margin: const EdgeInsets.only(top: 12),
+      padding: const EdgeInsets.fromLTRB(16, 8, 16, 12),
+      decoration: BoxDecoration(
+        color: theme.colorScheme.surfaceContainerLow,
+        border: Border.all(color: theme.dividerColor),
+        borderRadius: BorderRadius.circular(16),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          _QuotaGroupHeading(
+            _quotaSupplierName(supplier.quotas.first, hideProviderAliases),
+          ),
+          for (final account in _quotaAccounts(supplier)) ...[
+            _QuotaGroupHeading(
+              _quotaAccountName(account.quota, hideProviderAliases),
+              level: 1,
+            ),
+            _AccountQuotaObservation(account.quota),
+            for (final pool in account.pools) ...[
+              _QuotaGroupHeading(
+                [pool.pool, if (pool.aside) '补充额度'].join(' · '),
+                level: 2,
+              ),
+              for (final entry in pool.readings)
+                _QuotaDetailLine(
+                  window: entry.window,
+                  title: _poolWindowLabel(entry.window),
+                ),
+            ],
+            for (final entry in account.unpooled)
+              _QuotaDetailLine(
+                window: entry.window,
+                title: entry.window.name,
+                showAside: entry.window.aside,
+              ),
+          ],
+        ],
+      ),
+    );
+  }
+}
+
+class _QuotaDetailLine extends StatelessWidget {
+  const _QuotaDetailLine({
+    required this.window,
+    required this.title,
+    this.showAside = false,
+  });
+
+  final QuotaWindow window;
+  final String title;
+  final bool showAside;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final remaining = window.remainingPercent;
+    final warning = remaining != null && remaining <= 20;
+    final color = warning ? AppColors.amber : AppColors.violet;
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 10),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Expanded(
+                child: Text(
+                  title,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: theme.textTheme.bodyMedium?.copyWith(
+                    fontWeight: FontWeight.w500,
+                  ),
+                ),
+              ),
+              const SizedBox(width: 12),
+              Flexible(
+                child: Text(
+                  _remainingLabel(window),
+                  textAlign: TextAlign.end,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: theme.textTheme.bodyMedium?.copyWith(
+                    color: warning ? AppColors.amber : null,
+                    fontWeight: FontWeight.w600,
+                    fontFeatures: const [FontFeature.tabularFigures()],
+                  ),
+                ),
+              ),
+            ],
+          ),
+          if (remaining != null && !window.unlimited && !window.textOnly) ...[
+            const SizedBox(height: 8),
+            ClipRRect(
+              borderRadius: BorderRadius.circular(3),
+              child: LinearProgressIndicator(
+                value: (remaining / 100).clamp(0, 1),
+                minHeight: 5,
+                backgroundColor: theme.dividerColor,
+                color: color,
+              ),
+            ),
+            const SizedBox(height: 5),
+          ] else
+            const SizedBox(height: 5),
+          Text(
+            [
+              if (showAside) '补充额度',
+              window.resetAt == null ? '重置时间未知' : _resetLabel(window.resetAt!),
+            ].join(' · '),
+            style: theme.textTheme.bodySmall,
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _QuotaGroupHeading extends StatelessWidget {
+  const _QuotaGroupHeading(this.label, {this.level = 0});
+
+  final String label;
+  final int level;
+
+  @override
+  Widget build(BuildContext context) => Padding(
+    padding: EdgeInsets.only(top: level == 2 ? 16 : 9, bottom: 3),
+    child: Text(
+      label,
+      maxLines: 1,
+      overflow: TextOverflow.ellipsis,
+      style:
+          (level == 0
+                  ? Theme.of(context).textTheme.titleSmall
+                  : Theme.of(context).textTheme.bodySmall)
+              ?.copyWith(
+                color: level == 2 ? AppColors.violet : AppColors.secondary,
+                fontWeight: level == 0 ? FontWeight.w600 : FontWeight.w500,
+              ),
+    ),
+  );
+}
+
+class _AccountQuotaObservation extends StatelessWidget {
+  const _AccountQuotaObservation(this.quota);
+  final ProviderQuota quota;
+
+  @override
+  Widget build(BuildContext context) {
+    final readAt = quota.readAt ?? quota.asOf;
+    if (readAt == null) return const SizedBox.shrink();
+    return Padding(
+      padding: const EdgeInsets.only(left: 12, top: 2, bottom: 4),
+      child: Text(
+        '上游额度读取于 ${_relativeTime(readAt)}',
+        style: Theme.of(context).textTheme.bodySmall,
+      ),
+    );
+  }
+}
+
+class _QuotaLine extends StatelessWidget {
+  const _QuotaLine({
+    required this.quota,
+    required this.window,
+    required this.hideProviderAlias,
+    this.title,
+    this.showAccountAlias = false,
+    this.followed = false,
+  });
+  final ProviderQuota quota;
+  final QuotaWindow window;
+  final bool hideProviderAlias;
+  final String? title;
+  final bool showAccountAlias;
+  final bool followed;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final remaining = window.remainingPercent;
+    final warning = remaining != null && remaining <= 20;
+    final progressColor = warning ? AppColors.amber : AppColors.violet;
+    final account = quota.account.trim();
+    final accountLabel = account.isEmpty || account == quota.name.trim()
+        ? null
+        : hideProviderAlias
+        ? '账号已隐藏'
+        : account;
+    final subtitle = [
+      if (followed) '已关注',
+      if (showAccountAlias) ...[window.name, accountLabel],
+      if (window.aside) '补充额度',
+    ].whereType<String>().where((value) => value.isNotEmpty).join(' · ');
+    final remainingLabel = _remainingLabel(window);
+
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 8),
+      child: Row(
+        children: [
+          Expanded(
+            flex: 4,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  title ?? _quotaSupplierName(quota, hideProviderAlias),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: theme.textTheme.bodyMedium?.copyWith(
+                    fontWeight: FontWeight.w500,
+                  ),
+                ),
+                const SizedBox(height: 2),
+                Text(
+                  subtitle,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: theme.textTheme.bodySmall,
+                ),
+              ],
+            ),
+          ),
+          Expanded(
+            flex: 5,
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 12),
+              child: ClipRRect(
+                borderRadius: BorderRadius.circular(2),
+                child: LinearProgressIndicator(
+                  value:
+                      remaining == null || window.unlimited || window.textOnly
+                      ? null
+                      : (remaining / 100).clamp(0, 1),
+                  minHeight: 4,
+                  backgroundColor: theme.dividerColor,
+                  color: progressColor,
+                ),
+              ),
+            ),
+          ),
+          SizedBox(
+            width: 86,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.end,
+              children: [
+                Text(
+                  remainingLabel,
+                  textAlign: TextAlign.end,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: theme.textTheme.bodyMedium?.copyWith(
+                    color: warning ? AppColors.amber : null,
+                    fontFeatures: const [FontFeature.tabularFigures()],
+                    fontWeight: FontWeight.w500,
+                  ),
+                ),
+                const SizedBox(height: 2),
+                Text(
+                  window.resetAt == null
+                      ? '重置时间未知'
+                      : _resetLabel(window.resetAt!),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: theme.textTheme.bodySmall?.copyWith(fontSize: 11),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _RecentRouteRow extends StatelessWidget {
+  const _RecentRouteRow({required this.route, required this.onTap});
+  final ObservedRoute route;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final color = route.interrupted
+        ? AppColors.quiet
+        : route.failed
+        ? AppColors.red
+        : AppColors.green;
+    final result = route.interrupted
+        ? AppCopy.requestInterrupted
+        : route.failed
+        ? '失败'
+        : '完成';
+    return InkWell(
+      onTap: onTap,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(vertical: 12),
+        child: Row(
+          children: [
+            Icon(
+              route.interrupted
+                  ? Icons.remove_circle_outline_rounded
+                  : route.failed
+                  ? Icons.error_outline_rounded
+                  : Icons.check_circle_outline_rounded,
+              color: color,
+              size: 18,
+            ),
+            const SizedBox(width: 11),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    route.current.agent,
+                    style: theme.textTheme.bodyMedium?.copyWith(
+                      fontWeight: FontWeight.w500,
+                    ),
+                  ),
+                  Text(
+                    route.current.model ?? route.current.provider ?? '未提供模型信息',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: theme.textTheme.bodySmall,
+                  ),
+                ],
+              ),
+            ),
+            Text(
+              result,
+              style: theme.textTheme.bodySmall?.copyWith(color: color),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _BrowserAvailabilityLine extends StatelessWidget {
+  const _BrowserAvailabilityLine();
+
+  @override
+  Widget build(BuildContext context) => Row(
+    children: [
+      const Icon(Icons.language_rounded, size: 17, color: AppColors.quiet),
+      const SizedBox(width: 9),
+      Text(
+        AppCopy.browserUnavailable,
+        style: Theme.of(context).textTheme.bodySmall,
+      ),
+    ],
+  );
+}
+
+class _GatewayEmptyState extends StatelessWidget {
+  const _GatewayEmptyState({required this.onAddGateway});
+  final VoidCallback onAddGateway;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return Center(
+      child: SingleChildScrollView(
+        padding: const EdgeInsets.all(30),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(AppCopy.productName, style: theme.textTheme.titleLarge),
+            const SizedBox(height: 34),
+            Container(width: 36, height: 2, color: AppColors.violet),
+            const SizedBox(height: 22),
+            Text(
+              '把远端 Magpie 带到手边',
+              style: theme.textTheme.headlineSmall?.copyWith(
+                fontWeight: FontWeight.w500,
+                height: 1.25,
+              ),
+            ),
+            const SizedBox(height: 12),
+            Text(
+              '连上网关，查看正在运行的路由、已结算 Token 和套餐余量。',
+              style: theme.textTheme.bodyMedium?.copyWith(
+                color: AppColors.secondary,
+              ),
+            ),
+            const SizedBox(height: 24),
+            FilledButton.icon(
+              onPressed: onAddGateway,
+              icon: const Icon(Icons.add_rounded),
+              label: const Text(AppCopy.addGateway),
+              style: FilledButton.styleFrom(
+                minimumSize: const Size(48, 48),
+                backgroundColor: AppColors.violet,
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(14),
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+String _formatTokens(int value) {
+  if (value < 1000000) return _grouped(value);
+  final millions = value / 1000000;
+  return '${millions.toStringAsFixed(millions >= 10 ? 1 : 2)}M';
+}
+
+String _grouped(int value) {
+  final digits = value.toString();
+  final buffer = StringBuffer();
+  for (var index = 0; index < digits.length; index++) {
+    if (index > 0 && (digits.length - index) % 3 == 0) buffer.write(',');
+    buffer.write(digits[index]);
+  }
+  return buffer.toString();
+}
+
+String _relativeTime(DateTime value) {
+  final elapsed = DateTime.now().difference(value);
+  if (elapsed.isNegative || elapsed.inSeconds < 5) return '刚刚';
+  if (elapsed.inMinutes < 1) return '${elapsed.inSeconds} 秒前';
+  if (elapsed.inHours < 1) return '${elapsed.inMinutes} 分钟前';
+  if (elapsed.inDays < 1) return '${elapsed.inHours} 小时前';
+  return '${elapsed.inDays} 天前';
+}
+
+String _resetLabel(DateTime value) {
+  final remaining = value.difference(DateTime.now());
+  if (remaining.isNegative) return '等待刷新';
+  if (remaining.inDays > 0) return '${remaining.inDays} 天后重置';
+  if (remaining.inHours > 0) return '${remaining.inHours} 小时后重置';
+  if (remaining.inMinutes > 0) return '${remaining.inMinutes} 分钟后重置';
+  return '即将重置';
+}

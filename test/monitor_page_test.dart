@@ -1,0 +1,685 @@
+import 'dart:convert';
+
+import 'package:material_ui/material_ui.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:magpie_monitor/app_theme.dart';
+import 'package:magpie_monitor/connections/remote_instance.dart';
+import 'package:magpie_monitor/monitor/monitor_page.dart';
+import 'package:magpie_monitor/monitor/dashboard_preferences.dart';
+import 'package:magpie_monitor/routes/route_feed_parser.dart';
+import 'package:magpie_monitor/routes/route_monitor_state.dart';
+import 'package:magpie_monitor/usage/usage_models.dart';
+import 'package:magpie_monitor/usage/quota_follow_preferences.dart';
+
+void main() {
+  test(
+    'round-trips provider pool metadata and rejects private pool labels',
+    () {
+      final quota = ProviderQuota.fromJson({
+        'provider': 'agy-cpa',
+        'name': 'agy-cpa',
+        'user': 'first@example.invalid',
+        'from': 'subscription',
+        'kind': 'subscription',
+        'windows': [
+          _liveQuotaWindow(
+            '5 hours',
+            pool: 'Gemini',
+            remaining: 80,
+            resetsAt: '2026-12-11T18:00:00Z',
+            aside: true,
+          ),
+        ],
+      });
+      final cached = ProviderQuota.fromJson(quota.toJson()).windows.single;
+
+      expect(cached.pool, 'Gemini');
+      expect(cached.aside, isTrue);
+      expect(cached.toJson()['pool'], 'Gemini');
+      expect(cached.toJson()['aside'], isTrue);
+      expect(
+        QuotaWindow.fromJson({
+          'name': '5 hours',
+          'pool': 'private@example.invalid',
+        }).pool,
+        isNull,
+      );
+      expect(
+        QuotaWindow.fromJson({
+          'name': '5 hours',
+          'pool': 'https://private.example.invalid/path',
+        }).pool,
+        isNull,
+      );
+      final keyLikeLabel = ['sk', List.filled(32, 'x').join()].join('-');
+      expect(
+        QuotaWindow.fromJson({
+          'name': '5 hours',
+          'pool': keyLikeLabel,
+        }).pool,
+        isNull,
+      );
+      final serializedWindow = jsonEncode(cached.toJson());
+      expect(serializedWindow, contains('Gemini'));
+      expect(serializedWindow, isNot(contains('@')));
+      expect(serializedWindow, isNot(contains('https://')));
+      expect(serializedWindow, isNot(contains(keyLikeLabel)));
+    },
+  );
+
+  testWidgets(
+    'watched subscriptions lead both views without hiding other providers or borrowing another seat',
+    (tester) async {
+      final other = _quota('Other', 'weekly', 1, account: 'low');
+      final first = _quota('Same', 'weekly', 2, account: 'unwatched');
+      final watched = _quota('Same', 'daily', 70, account: 'chosen');
+      final prefs = const QuotaFollowPreferences().toggle('g', watched);
+      Future<void> show(bool expanded) async {
+        await tester.pumpWidget(
+          MaterialApp(
+            home: Scaffold(
+              body: ListView(
+                children: [
+                  QuotaReadings(
+                    gatewayId: 'g',
+                    follows: prefs,
+                    quotas: [other, first, watched],
+                    observedAt: null,
+                    isStale: false,
+                    expanded: expanded,
+                  ),
+                ],
+              ),
+            ),
+          ),
+        );
+      }
+
+      await show(false);
+      expect(
+        tester.getTopLeft(find.text('Same')).dy,
+        lessThan(tester.getTopLeft(find.text('Other')).dy),
+      );
+      expect(find.text('70%'), findsOneWidget);
+      expect(find.text('2%'), findsNothing);
+      expect(find.textContaining('已关注'), findsOneWidget);
+      await show(true);
+      expect(
+        tester.getTopLeft(find.text('chosen')).dy,
+        lessThan(tester.getTopLeft(find.text('其他额度')).dy),
+      );
+      expect(find.text('1%'), findsOneWidget);
+      expect(find.text('2%'), findsOneWidget);
+    },
+  );
+
+  test('quota readings preserve their widget key', () {
+    final key = UniqueKey();
+    final widget = QuotaReadings(
+      key: key,
+      quotas: const [],
+      observedAt: null,
+      isStale: false,
+    );
+
+    expect(widget.key, same(key));
+  });
+
+  testWidgets(
+    'a non-email account alias stays hidden in both supplier headings',
+    (tester) async {
+      final quota = ProviderQuota.fromJson({
+        'provider': 'supplier-id',
+        'name': 'Private Seat',
+        'windows': [
+          {'name': 'week', 'remaining': 64},
+        ],
+      });
+      for (final expanded in [false, true]) {
+        await tester.pumpWidget(
+          MaterialApp(
+            home: Scaffold(
+              body: QuotaReadings(
+                quotas: [quota],
+                observedAt: null,
+                isStale: false,
+                expanded: expanded,
+                hideProviderAliases: true,
+              ),
+            ),
+          ),
+        );
+        expect(find.text('Private Seat'), findsNothing);
+        expect(find.text('supplier-id'), findsOneWidget);
+      }
+    },
+  );
+
+  testWidgets('uses a warning color while the gateway is reconnecting', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      MaterialApp(
+        home: MonitorPage(
+          instance: const RemoteInstance(
+            id: 'home',
+            name: '家中网关',
+            address: 'https://magpie.example',
+            secretReference: 'home-key',
+            secretVersion: 1,
+          ),
+          routeState: RouteMonitorState.empty(),
+          summary: null,
+          quotas: const [],
+          quotaObservedAt: null,
+          isSynchronizing: true,
+          isStale: false,
+          lastUpdatedAt: null,
+          onRefresh: () async {},
+          onRouteSelected: (_) {},
+          onAddGateway: () {},
+        ),
+      ),
+    );
+
+    final status = tester.widget<Text>(find.text('重新连接中'));
+    expect(status.style?.color, AppColors.amber);
+  });
+
+  testWidgets('shows the provider account alias when privacy hiding is off', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: ListView(
+            children: [
+              QuotaReadings(
+                quotas: [
+                  _quota('claude', '5 小时', 18, account: 'alice@example.com'),
+                ],
+                observedAt: DateTime(2026, 12, 10, 12),
+                isStale: false,
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+
+    expect(find.textContaining('alice@example.com'), findsOneWidget);
+  });
+
+  testWidgets('hides the provider account alias when privacy hiding is on', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: ListView(
+            children: [
+              QuotaReadings(
+                quotas: [
+                  _quota('claude', '5 小时', 18, account: 'alice@example.com'),
+                ],
+                observedAt: DateTime(2026, 12, 10, 12),
+                isStale: false,
+                hideProviderAliases: true,
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+
+    expect(find.textContaining('alice@example.com'), findsNothing);
+    expect(find.textContaining('账号已隐藏'), findsOneWidget);
+  });
+
+  final now = DateTime(2026, 12, 10, 12);
+  const instance = RemoteInstance(
+    id: 'home',
+    name: '家中网关',
+    address: 'https://magpie.example',
+    secretReference: 'home-key',
+    secretVersion: 1,
+  );
+
+  testWidgets('shows a fallback route and only confirmed Token usage', (
+    tester,
+  ) async {
+    final route = _route(
+      id: 'r1',
+      agent: 'Claude Code',
+      provider: 'anthropic',
+      model: 'claude-sonnet-5-5',
+      phase: 'responding',
+      attempt: 2,
+      ttft: 1200,
+    );
+    final state = RouteMonitorState.empty()
+        .applyMessage(
+          RouteChanged(
+            cursor: 'boot:1',
+            kind: 'attempt_started',
+            active: 1,
+            route: _route(
+              id: 'r1',
+              agent: 'Claude Code',
+              provider: 'openai',
+              model: 'gpt-6',
+              phase: 'attempt',
+              attempt: 1,
+              status: 429,
+              failed: true,
+              fallback: true,
+            ),
+          ),
+          observedAt: now,
+        )
+        .applyMessage(
+          RouteChanged(
+            cursor: 'boot:2',
+            kind: 'first_content',
+            active: 1,
+            route: route,
+          ),
+          observedAt: now,
+        );
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: MonitorPage(
+          instance: instance,
+          routeState: state,
+          summary: _summary(),
+          quotas: const [],
+          quotaObservedAt: null,
+          isSynchronizing: false,
+          isStale: false,
+          lastUpdatedAt: now,
+          onRefresh: () async {},
+          onRouteSelected: (_) {},
+          onAddGateway: () {},
+        ),
+      ),
+    );
+
+    expect(find.byIcon(Icons.hub_outlined), findsOneWidget);
+    expect(find.text('Claude Code'), findsOneWidget);
+    expect(find.text('openai'), findsOneWidget);
+    expect(find.text('已回退'), findsOneWidget);
+    expect(find.text('HTTP 429'), findsOneWidget);
+    expect(find.text('1.28M'), findsOneWidget);
+    expect(find.textContaining('生成中'), findsNothing);
+    expect(find.textContaining('1,294'), findsNothing);
+  });
+
+  testWidgets(
+    'shows a restrained empty state when there are no active routes',
+    (tester) async {
+      await tester.pumpWidget(
+        MaterialApp(
+          home: MonitorPage(
+            instance: instance,
+            routeState: RouteMonitorState.empty(),
+            summary: _summary(),
+            quotas: const [],
+            quotaObservedAt: null,
+            isSynchronizing: false,
+            isStale: false,
+            lastUpdatedAt: now,
+            onRefresh: () async {},
+            onRouteSelected: (_) {},
+            onAddGateway: () {},
+          ),
+        ),
+      );
+
+      expect(find.text('现在空闲'), findsOneWidget);
+      expect(find.text('没有正在处理的请求'), findsOneWidget);
+    },
+  );
+
+  testWidgets(
+    'shows one strictest supplier reading and identifies its account',
+    (tester) async {
+      final firstAccount = _agyQuotaFixture();
+      final secondAccount = ProviderQuota.fromJson({
+        ..._agyQuotaFixture().toJson(),
+        'name': 'agy-cpa seat',
+        'user': 'second@example.invalid',
+        'windows': [
+          _liveQuotaWindow(
+            'Gemini model 01',
+            pool: 'Gemini',
+            remaining: 2,
+            resetsAt: '2026-12-11T18:00:00Z',
+          ),
+        ],
+      });
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: ListView(
+              children: [
+                QuotaReadings(
+                  quotas: [firstAccount, secondAccount],
+                  observedAt: DateTime.utc(2026, 12, 11),
+                  isStale: false,
+                  hideProviderAliases: true,
+                ),
+              ],
+            ),
+          ),
+        ),
+      );
+
+      expect(find.text('agy-cpa'), findsOneWidget);
+      expect(find.text('2%'), findsOneWidget);
+      expect(find.textContaining('Gemini model 01'), findsOneWidget);
+      expect(find.textContaining('账号已隐藏'), findsOneWidget);
+      expect(find.textContaining('first@example.invalid'), findsNothing);
+      expect(find.textContaining('second@example.invalid'), findsNothing);
+    },
+  );
+
+  testWidgets(
+    'shows one bar for every model and every shared time window per account',
+    (tester) async {
+      tester.view.physicalSize = const Size(1200, 2800);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: ListView(
+              children: [
+                QuotaReadings(
+                  quotas: [
+                    _agyQuotaFixture(),
+                    ProviderQuota.fromJson({
+                      ..._agyQuotaFixture().toJson(),
+                      'user': 'second@example.invalid',
+                      'windows': [
+                        _liveQuotaWindow(
+                          'Gemini model 02',
+                          pool: 'Gemini',
+                          remaining: 80,
+                          resetsAt: '2026-12-11T18:00:00Z',
+                        ),
+                      ],
+                    }),
+                  ],
+                  observedAt: DateTime.utc(2026, 12, 11),
+                  isStale: false,
+                  expanded: true,
+                  hideProviderAliases: true,
+                ),
+              ],
+            ),
+          ),
+        ),
+      );
+
+      expect(find.textContaining('5 hours'), findsWidgets);
+      expect(find.textContaining('7 days'), findsWidgets);
+      expect(find.text('Gemini model 18'), findsOneWidget);
+      expect(find.text('4%'), findsOneWidget);
+      expect(find.text('Gemini model 1'), findsOneWidget);
+      expect(find.text('80%'), findsNWidgets(20));
+      expect(find.byType(LinearProgressIndicator), findsNWidgets(25));
+      expect(find.textContaining('补充额度'), findsOneWidget);
+      expect(find.text('账号已隐藏'), findsNWidgets(2));
+      expect(find.textContaining('first@example.invalid'), findsNothing);
+      expect(find.textContaining('second@example.invalid'), findsNothing);
+    },
+  );
+
+  testWidgets(
+    'keeps pool-prefixed periods side by side even when both read the same',
+    (tester) async {
+      final quota = ProviderQuota.fromJson({
+        'provider': 'a',
+        'name': 'A',
+        'windows': [
+          for (final period in ['5 hours', '7 days'])
+            _liveQuotaWindow(
+              'Gemini · $period',
+              pool: 'Gemini',
+              remaining: 100,
+              resetsAt: '2026-12-11T18:00:00Z',
+              aside: true,
+            ),
+        ],
+      });
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: QuotaReadings(
+              quotas: [quota],
+              observedAt: null,
+              isStale: false,
+              expanded: true,
+            ),
+          ),
+        ),
+      );
+      final five = find.text('5 hours');
+      final week = find.text('7 days');
+      expect(five, findsOneWidget);
+      expect(week, findsOneWidget);
+      expect(tester.getTopLeft(five).dy, isNot(tester.getTopLeft(week).dy));
+      expect(find.text('100%'), findsNWidgets(2));
+      expect(find.textContaining('个模型共享'), findsNothing);
+    },
+  );
+
+  testWidgets('shows 18 percent remaining and keeps unknown windows unknown', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      MaterialApp(
+        home: MonitorPage(
+          instance: instance,
+          routeState: RouteMonitorState.empty(),
+          summary: _summary(),
+          quotas: [
+            _quota(
+              'claude',
+              '5 小时',
+              18,
+              resetAt: now.add(const Duration(hours: 2)),
+            ),
+            _quota('codex', '每周', null),
+          ],
+          quotaObservedAt: now,
+          isSynchronizing: false,
+          isStale: false,
+          lastUpdatedAt: now,
+          onRefresh: () async {},
+          onRouteSelected: (_) {},
+          onAddGateway: () {},
+        ),
+      ),
+    );
+
+    expect(find.text('18%'), findsOneWidget);
+    expect(find.text('暂无读数'), findsOneWidget);
+    expect(find.text('家中网关'), findsOneWidget);
+  });
+
+  testWidgets('applies the saved module order and visibility', (tester) async {
+    final dashboard = DashboardPreferences.defaults
+        .reorder(from: 2, to: 0)
+        .setVisible(DashboardModule.activeRoutes, false);
+    await tester.pumpWidget(
+      MaterialApp(
+        home: MonitorPage(
+          instance: instance,
+          routeState: RouteMonitorState.empty(),
+          summary: _summary(),
+          quotas: const [],
+          quotaObservedAt: null,
+          isSynchronizing: false,
+          isStale: false,
+          lastUpdatedAt: now,
+          onRefresh: () async {},
+          onRouteSelected: (_) {},
+          onAddGateway: () {},
+          dashboard: dashboard,
+        ),
+      ),
+    );
+
+    expect(find.text('正在处理'), findsNothing);
+    expect(
+      tester.getTopLeft(find.text('额度')).dy,
+      lessThan(tester.getTopLeft(find.text('今日 Token')).dy),
+    );
+  });
+}
+
+RouteActivity _route({
+  required String id,
+  required String agent,
+  required String provider,
+  required String model,
+  required String phase,
+  required int attempt,
+  int? status,
+  bool failed = false,
+  bool fallback = false,
+  int? ttft,
+}) => RouteActivity(
+  id: id,
+  agent: agent,
+  provider: provider,
+  model: model,
+  phase: phase,
+  attempt: attempt,
+  status: status,
+  failed: failed,
+  fallback: fallback,
+  ttftMilliseconds: ttft,
+);
+
+UsageSummary _summary() => UsageSummary.fromJson({
+  'period': 'today',
+  'input': 940000,
+  'output': 210000,
+  'cache_read': 100000,
+  'cache_write': 30000,
+  'series': [],
+});
+
+ProviderQuota _agyQuotaFixture() {
+  final windows = <Map<String, Object?>>[];
+  for (var index = 0; index < 17; index++) {
+    windows.add(
+      _liveQuotaWindow(
+        'Gemini model ${index + 1}',
+        pool: 'Gemini',
+        remaining: 80,
+        resetsAt: '2026-12-11T18:00:00Z',
+      ),
+    );
+  }
+  windows.add(
+    _liveQuotaWindow(
+      'Gemini model 18',
+      pool: 'Gemini',
+      remaining: 4,
+      resetsAt: '2026-12-11T18:00:00Z',
+    ),
+  );
+  windows.addAll([
+    _liveQuotaWindow(
+      '5 hours',
+      pool: 'Gemini',
+      remaining: 80,
+      resetsAt: '2026-12-11T18:00:00Z',
+      aside: true,
+    ),
+    _liveQuotaWindow(
+      '7 days',
+      pool: 'Gemini',
+      remaining: 80,
+      resetsAt: '2026-12-16T12:00:00Z',
+      aside: true,
+    ),
+    for (final pool in ['Claude & GPT', 'Claude & GPT-OSS'])
+      _liveQuotaWindow(
+        '5 hours',
+        pool: pool,
+        remaining: 70,
+        resetsAt: '2026-12-11T18:00:00Z',
+      ),
+    for (final pool in ['Claude & GPT', 'Claude & GPT-OSS'])
+      _liveQuotaWindow(
+        '7 days',
+        pool: pool,
+        remaining: 70,
+        resetsAt: '2026-12-16T12:00:00Z',
+      ),
+  ]);
+  assert(windows.length == 24);
+  return ProviderQuota.fromJson({
+    'provider': 'agy-cpa',
+    'name': 'agy-cpa',
+    'user': 'first@example.invalid',
+    'from': 'subscription',
+    'kind': 'subscription',
+    'readAt': '2026-12-11T12:00:00Z',
+    'windows': windows,
+  });
+}
+
+Map<String, Object?> _liveQuotaWindow(
+  String name, {
+  required String pool,
+  required double remaining,
+  required String resetsAt,
+  bool aside = false,
+}) => {
+  'name': name,
+  'pool': pool,
+  'aside': aside,
+  'used': 100 - remaining,
+  'remaining': remaining,
+  'resetsAt': resetsAt,
+  'unlimited': false,
+  'text': false,
+  'display': null,
+  'notReadSince': null,
+};
+
+ProviderQuota _quota(
+  String provider,
+  String window,
+  double? remaining, {
+  DateTime? resetAt,
+  String account = '',
+}) => ProviderQuota(
+  provider: provider,
+  name: provider,
+  account: account,
+  plan: null,
+  kind: 'subscription',
+  asOf: DateTime(2026, 12, 10, 12),
+  readAt: DateTime(2026, 12, 10, 12),
+  error: null,
+  windows: [
+    QuotaWindow(
+      name: window,
+      usedPercent: remaining == null ? null : 100 - remaining,
+      remainingPercent: remaining,
+      resetAt: resetAt,
+      unlimited: false,
+      textOnly: false,
+      display: null,
+      notReadSince: null,
+    ),
+  ],
+);

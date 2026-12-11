@@ -1,0 +1,70 @@
+# Magpie 手机监控
+
+Flutter 客户端连接远端 Magpie 网关，在 iOS 和 Android 上查看实时路由、已结算 Token、请求账本与额度窗口。首页默认跟随系统外观，支持调整首页模块顺序、隐藏模块和隐藏 provider 账号别名。
+
+Android 安装包见 [GitHub Releases](https://github.com/5iFish/magpie-mobile-monitor/releases)。下载同一版本的 `app-release.apk` 和 `app-release.apk.sha256` 后，可用 `sha256sum -c app-release.apk.sha256` 核对文件。
+
+## 运行
+
+需要 Flutter stable、Android SDK 和 JDK 17 或更高版本。iOS 构建需要 macOS、Xcode 和 iOS 17 SDK。
+
+在仓库根目录（`pubspec.yaml` 所在目录）执行：
+
+    flutter pub get
+    flutter test
+    flutter analyze
+    flutter run
+
+Android 最低支持 API 26。构建调试 APK 可运行 flutter build apk --debug。iOS 最低部署目标为 17.0，可在 macOS 上运行 flutter build ios --simulator。
+
+## 构建发布版
+
+发布 APK 使用独立的 release 签名。密钥和密码不放在仓库里，构建时从三个环境变量读取：
+
+- MAGPIE_MOBILE_RELEASE_KEYSTORE_BASE64：密钥库文件内容的 base64，单行。
+- MAGPIE_MOBILE_RELEASE_KEY_PASSWORD：密钥库密码，同时用作私钥密码。
+- MAGPIE_MOBILE_RELEASE_KEY_ALIAS：密钥别名。
+
+设置后在 `pubspec.yaml` 所在目录运行 `flutter build apk --release`，产物在 `build/app/outputs/flutter-apk/app-release.apk`。每次构建会把密钥库解码到 build 目录，该目录不进入 git。缺少任一变量时 release 构建会在执行任何任务前报错停止，debug 构建不受影响。
+
+手机只接受同一把钥匙签名的升级包。密钥库或密码丢失后，新包无法覆盖安装已发布的版本，只能卸载重装。
+
+## 连接网关
+
+在 Magpie 的“设置 → 网络与共享”启用局域网共享并创建网关密钥。打开 App 后添加网关，填写名称、地址和密钥。地址可使用网关根地址或 /v1 地址，反向代理路径前缀会保留。HTTP 和 HTTPS 都可以连接。地址不写协议时，回环、链路本地、私有或 CGNAT 地址以及 `localhost`、`.local`、`.home.arpa` 名称按 HTTP 处理，其余按 HTTPS 处理，因此只提供 HTTP 的公网网关要写明 `http://`。HTTP 连接里密钥和读数在网络上不加密。iOS 目前只允许本地网络地址使用 HTTP。
+
+密钥保存在 iOS Keychain 或 Android Keystore 保护的应用私有存储。更换网关地址时需要重新输入密钥。应用不会跟随带认证信息的跨地址重定向。
+
+## 查看路由与额度
+
+活动路由从左到右显示 Agent、Magpie 和实际尝试过的供应商及模型；路径较长时可以左右滑动。发出请求、回退或收到响应时，小鸟沿路径飞出或返回。心跳不会重播动画。开启系统的「减少动态效果」后，路径保持静止。手机从快照中途接入时不会补画错过的尝试。
+
+首页每家供应商只显示一行，百分比取自剩余最少的已知窗口，不是各账号的总额度。「全部额度窗口」按供应商、订阅账号和共享池查看；每个模型显示自己的额度进度条，共享的 5 小时、7 天等窗口也分别显示。独立窗口和补充额度保留为单独项目。
+
+从 1.0.0 覆盖升级到新版时，App 会重新读取请求账本，修正旧版把部分请求显示为 0 Token 的问题。无需卸载、重新输入密钥或重新添加桌面卡片。
+
+## 关注额度与 Android 桌面卡片
+
+在「设置 → 关注的订阅额度」选择当前网关的订阅账号。首页和全部额度页把关注项排在前面，其他额度仍可查看。桌面额度卡片只从关注账号中取数；每家供应商占一行，显示该供应商已关注窗口中的最低剩余额度，不把各账号或模型的百分比相加。可关注的订阅数量不受卡片限制。桌面默认最多显示 2 家，可改为 1–5 家；卡片缩小时会自动减少显示行数。没有关注时会显示设置提示，不拿未关注的供应商补位。
+
+首次从 Android 桌面的组件选择器放置 Magpie，默认显示当前网关的活动路由。以后打开 **Magpie → 设置 → 桌面卡片**，点相应卡片即可选网关、模板和 Token 周期；预览使用同一套桌面渲染和最近的真实读数。点保存才会更新该卡片，返回或取消不会改变桌面。旧版已经选定单一额度窗口的卡片保留原选择，首次设置关注时可沿用对应的订阅。iOS 的桌面配置仍通过系统 WidgetKit 编辑器完成。
+
+## 刷新行为
+
+App 前台保持路由 SSE 连接，断线后从最近应用的事件游标恢复。请求结束后读取 Magpie 确认的 Token 用量与账本记录，不估算生成期间的 Token。用量与额度在打开 App、切回前台、手动刷新和前台校准时更新。
+
+原生桌面小组件包括网关状态、浏览器连接、活动路由、Token 和额度模板。App 前台的新读数会立即写入桌面快照。Android 后台刷新使用 WorkManager，iOS 使用 WidgetKit 与系统后台刷新，刷新时间由操作系统调度。卡片显示快照时间。浏览器连接状态当前由远端网关接口限制为本机可读，因此远端实例会显示“远端未提供”。
+
+小组件快照只包含渲染所需的摘要、实例名称和读数时间，不包含密钥、网关地址、邮箱、请求正文或原始账本。删除网关或更换密钥会清除旧快照。
+
+## CI
+
+独立仓库 `5iFish/magpie-mobile-monitor` 的 GitHub Actions 以仓库根目录为工作目录。`ci.yml` 在 pull request、`main` 分支 push、手动运行，以及发布工作流的 reusable workflow 调用中执行完整的 `flutter analyze`、`flutter test`、Android JVM 测试和 `.testing` instrumentation 测试。CI 使用 Flutter stable 3.50.2、Temurin JDK 17、Android SDK platform 36、build-tools 36.0.0、NDK 28.2.13676358 和 CMake 3.22.1。
+
+PR CI 只构建 debug 和测试 APK，不读取 `mobile-release` environment 或任何签名变量。`release.yml` 只响应 `v*` tag，先在同一个 tag 上复跑 CI，再检查 tag 与 `pubspec.yaml` 版本一致，最后在 `mobile-release` environment 中构建并发布签名 APK。发布所需的三个签名变量见上文；它们不应写入仓库或普通 CI 变量。instrumentation 步骤同时要求输出 `OK (N tests)` 并且没有失败标记，避免仅依赖 `am instrument` 的返回码。
+
+## 验证
+
+Android 原生组件测试用单独的 `com.magpie.mobilemonitor.testing` 安装包，不会覆盖正式 App。在 `android/` 里使用 `-PmagpieWidgetTests` 构建 `:app:assembleDebug`、`:app:assembleDebugAndroidTest` 和 `:app:testDebugUnitTest`。模拟器上的 instrumentation 覆盖实际 RemoteViews 预览、按组件 ID 保存、关注筛选、按尺寸限制行数及 WorkManager 一次刷新；后台测试只访问模拟器里的测试网关。
+
+Flutter 逻辑测试使用本机 SQLite FFI，不访问真实 Magpie 服务。完整测试运行 flutter test，静态检查运行 flutter analyze。Android APK 使用 flutter build apk --debug 构建。发布构建会由 R8 压缩 Java 代码，靠反射创建的类要在 android/app/proguard-rules.pro 里保留构造函数，因此改动 Android 依赖后要在设备或模拟器上实际启动一次发布包。iOS WidgetKit 扩展、签名和设备上的刷新需要在 macOS 与 iOS 设备上验证。

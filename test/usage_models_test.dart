@@ -1,0 +1,110 @@
+import 'dart:convert';
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:magpie_monitor/usage/usage_models.dart';
+
+void main() {
+  // The keys are those of the gateway's usage.Record, as
+  // GET /v1/magpie/usage/requests sends a row.
+  Map<String, Object?> gatewayRow({
+    int input = 0,
+    int output = 0,
+    int cacheRead = 0,
+    int cacheWrite = 0,
+    int? status,
+    String? error,
+    String? errorType,
+  }) => {
+    'id': 'u_row',
+    'seq': 2,
+    'route_id': 42,
+    't': '2026-12-11T01:46:52Z',
+    'agent': 'codex',
+    'agentName': 'Codex',
+    'provider': 'openai',
+    'providerName': 'OpenAI',
+    'model': 'gpt-6',
+    'in': input,
+    'out': output,
+    'cache_read': cacheRead,
+    'cache_write': cacheWrite,
+    'status': ?status,
+    'err': ?error,
+    'err_type': ?errorType,
+    'stop': 'completed',
+    'origin': 'gateway',
+  };
+
+  UsageLedgerRow pageRow(Map<String, Object?> overrides) =>
+      UsageFeedPage.fromJson({
+        'rows': [
+          {...gatewayRow(), ...overrides},
+        ],
+      }).rows.single;
+
+  test('reads a ledger page as the gateway sends it', () {
+    final page = UsageFeedPage.fromJson({
+      'rows': [
+        gatewayRow(input: 354000, output: 900),
+        gatewayRow(input: 1500, output: 1200, cacheRead: 360000),
+        gatewayRow(input: 800, output: 100, cacheRead: 2000, cacheWrite: 4096),
+      ],
+      'deleted': [
+        {'id': 'u_gone', 'seq': 7},
+      ],
+      'next_cursor': 'c1.abc',
+      'has_more': true,
+    });
+
+    expect(page.rows.map((row) => row.input), [354000, 1500, 800]);
+    expect(page.rows.map((row) => row.output), [900, 1200, 100]);
+    expect(page.rows.map((row) => row.attributableTokens), [
+      354900,
+      362700,
+      6996,
+    ]);
+    expect(page.deleted.single.id, 'u_gone');
+    expect(page.deleted.single.seq, 7);
+    expect(page.nextCursor, 'c1.abc');
+    expect(page.hasMore, isTrue);
+  });
+
+  test(
+    'a call the gateway counts as failed is failed; a canceled one is not',
+    () {
+      expect(pageRow({'status': 200}).failed, isFalse);
+      expect(pageRow({'status': 500}).failed, isTrue);
+      expect(pageRow({'status': 200, 'err': 'rate limit'}).failed, isTrue);
+      expect(
+        pageRow({'status': 499, 'err': 'the agent canceled the request'})
+            .failed,
+        isFalse,
+      );
+      expect(
+        pageRow({'status': 499, 'err': 'stopped', 'err_type': 'agent_canceled'})
+            .failed,
+        isFalse,
+      );
+      expect(
+        pageRow({'status': 499, 'err': 'magpie stopped waiting'}).failed,
+        isTrue,
+      );
+    },
+  );
+
+  test('a row keeps its counts and result through the local store', () {
+    final row = UsageFeedPage.fromJson({
+      'rows': [
+        gatewayRow(input: 1500, output: 1200, cacheRead: 360000, status: 500),
+      ],
+    }).rows.single;
+
+    final stored = UsageLedgerRow.fromStoredJson(jsonEncode(row.toJson()));
+
+    expect(stored.input, 1500);
+    expect(stored.output, 1200);
+    expect(stored.attributableTokens, 362700);
+    expect(stored.failed, isTrue);
+    expect(stored.status, 500);
+  });
+}
