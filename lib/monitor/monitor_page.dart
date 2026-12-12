@@ -517,27 +517,35 @@ class QuotaReadings extends StatelessWidget {
     };
     final suppliers = _quotaSuppliers(quotas);
     final summaries =
-        <({String title, _QuotaReading reading, bool followed})>[];
+        <
+          ({
+            String title,
+            List<_QuotaReading> readings,
+            bool followed,
+            _QuotaReading strictest,
+          })
+        >[];
     if (!expanded) {
       for (final supplier in suppliers) {
         final matching = supplier.quotas.where(watched.contains).toList();
         final candidates = matching.isEmpty ? supplier.quotas : matching;
-        for (final quota in candidates) {
-          for (final reading in _quotaReadings(quota)) {
-            summaries.add((
-              title: _quotaSupplierName(
-                supplier.quotas.first,
-                hideProviderAliases,
-              ),
-              reading: reading,
-              followed: matching.isNotEmpty,
-            ));
-          }
-        }
+        final readings = <_QuotaReading>[
+          for (final quota in candidates) ..._quotaReadings(quota),
+        ];
+        if (readings.isEmpty) continue;
+        final strictest = readings.reduce(
+          (best, next) => _compareQuotaReadings(next, best) < 0 ? next : best,
+        );
+        summaries.add((
+          title: _quotaSupplierName(supplier.quotas.first, hideProviderAliases),
+          readings: _orderedSummaryReadings(readings),
+          followed: matching.isNotEmpty,
+          strictest: strictest,
+        ));
       }
       summaries.sort(
         (a, b) => a.followed == b.followed
-            ? _compareQuotaReadings(a.reading, b.reading)
+            ? _compareQuotaReadings(a.strictest, b.strictest)
             : (a.followed ? -1 : 1),
       );
     }
@@ -587,14 +595,15 @@ class QuotaReadings extends StatelessWidget {
             child: Text('远端没有可用额度读数', style: theme.textTheme.bodySmall),
           )
         else if (!expanded)
-          for (final summary in summaries)
-            _QuotaLine(
-              reading: summary.reading,
+          for (var index = 0; index < summaries.length; index++) ...[
+            if (index > 0) Divider(height: 1, color: theme.dividerColor),
+            _QuotaSupplierSummaryRow(
+              title: summaries[index].title,
+              readings: summaries[index].readings,
               hideProviderAlias: hideProviderAliases,
-              title: summary.title,
-              showAccountAlias: true,
-              followed: summary.followed,
-            )
+              followed: summaries[index].followed,
+            ),
+          ]
         else
           for (final section in sections) ...[
             if (section.title.isNotEmpty && section.suppliers.isNotEmpty)
@@ -1124,116 +1133,179 @@ class _AccountQuotaObservation extends StatelessWidget {
   }
 }
 
-class _QuotaLine extends StatelessWidget {
-  const _QuotaLine({
-    required this.reading,
+List<_QuotaReading> _orderedSummaryReadings(List<_QuotaReading> readings) {
+  final poolOrder = <String, int>{};
+  for (final reading in readings) {
+    final key = reading.pool?.trim() ?? '';
+    poolOrder.putIfAbsent(key, () => poolOrder.length);
+  }
+  final ordered = List<_QuotaReading>.of(readings);
+  ordered.sort((a, b) {
+    final groupA = poolOrder[a.pool?.trim() ?? ''] ?? 0;
+    final groupB = poolOrder[b.pool?.trim() ?? ''] ?? 0;
+    if (groupA != groupB) return groupA.compareTo(groupB);
+    return _compareQuotaReadings(a, b);
+  });
+  return ordered;
+}
+
+class _QuotaSupplierSummaryRow extends StatelessWidget {
+  const _QuotaSupplierSummaryRow({
+    required this.title,
+    required this.readings,
     required this.hideProviderAlias,
-    this.title,
-    this.showAccountAlias = false,
     this.followed = false,
   });
-  final _QuotaReading reading;
+
+  final String title;
+  final List<_QuotaReading> readings;
   final bool hideProviderAlias;
-  final String? title;
-  final bool showAccountAlias;
   final bool followed;
+
+  String? _accountLabel(ProviderQuota quota) {
+    final account = quota.account.trim();
+    if (account.isEmpty || account == quota.name.trim()) return null;
+    return hideProviderAlias ? '账号已隐藏' : account;
+  }
 
   @override
   Widget build(BuildContext context) {
-    final quota = reading.quota;
-    final window = reading.window;
     final theme = Theme.of(context);
-    final remaining = window.remainingPercent;
-    final warning = remaining != null && remaining <= 20;
-    final progressColor = warning ? AppColors.amber : AppColors.violet;
-    final account = quota.account.trim();
-    final accountLabel = account.isEmpty || account == quota.name.trim()
-        ? null
-        : hideProviderAlias
-        ? '账号已隐藏'
-        : account;
-    final subtitle = [
-      if (followed) '已关注',
-      if (showAccountAlias) ...[reading.summaryLabel, accountLabel],
-      if (window.aside) '补充额度',
-    ].whereType<String>().where((value) => value.isNotEmpty).join(' · ');
-    final remainingLabel = _remainingLabel(window);
+    final accounts = <String>{
+      for (final reading in readings)
+        if (_accountLabel(reading.quota) != null) reading.quota.account.trim(),
+    };
+    final multipleAccounts = accounts.length > 1;
+    final singleAccountLabel = !multipleAccounts && accounts.length == 1
+        ? _accountLabel(readings.first.quota)
+        : null;
+    final leftSubtitle = [if (followed) '已关注', ?singleAccountLabel].join(' · ');
 
     return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 8),
+      padding: const EdgeInsets.symmetric(vertical: 10),
       child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Expanded(
-            flex: 4,
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  title ?? _quotaSupplierName(quota, hideProviderAlias),
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: theme.textTheme.bodyMedium?.copyWith(
-                    fontWeight: FontWeight.w500,
-                  ),
-                ),
-                const SizedBox(height: 2),
-                Text(
-                  subtitle,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: theme.textTheme.bodySmall,
-                ),
-              ],
-            ),
-          ),
-          Expanded(
-            flex: 5,
+            flex: 3,
             child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 12),
-              child: ClipRRect(
-                borderRadius: BorderRadius.circular(2),
-                child: LinearProgressIndicator(
-                  value:
-                      remaining == null || window.unlimited || window.textOnly
-                      ? null
-                      : (remaining / 100).clamp(0, 1),
-                  minHeight: 4,
-                  backgroundColor: theme.dividerColor,
-                  color: progressColor,
-                ),
+              padding: const EdgeInsets.only(top: 1, right: 10),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    title,
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: theme.textTheme.bodyMedium?.copyWith(
+                      fontWeight: FontWeight.w500,
+                    ),
+                  ),
+                  if (leftSubtitle.isNotEmpty) ...[
+                    const SizedBox(height: 2),
+                    Text(
+                      leftSubtitle,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: theme.textTheme.bodySmall,
+                    ),
+                  ],
+                ],
               ),
             ),
           ),
-          SizedBox(
-            width: 86,
+          Expanded(
+            flex: 7,
             child: Column(
-              crossAxisAlignment: CrossAxisAlignment.end,
+              crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text(
-                  remainingLabel,
-                  textAlign: TextAlign.end,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: theme.textTheme.bodyMedium?.copyWith(
-                    color: warning ? AppColors.amber : null,
-                    fontFeatures: const [FontFeature.tabularFigures()],
-                    fontWeight: FontWeight.w500,
+                for (var index = 0; index < readings.length; index++) ...[
+                  if (index > 0) const SizedBox(height: 10),
+                  _QuotaSummaryBar(
+                    reading: readings[index],
+                    accountLabel: multipleAccounts
+                        ? _accountLabel(readings[index].quota)
+                        : null,
                   ),
-                ),
-                const SizedBox(height: 2),
-                Text(
-                  window.resetAt == null
-                      ? '重置时间未知'
-                      : _resetLabel(window.resetAt!),
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: theme.textTheme.bodySmall?.copyWith(fontSize: 11),
-                ),
+                ],
               ],
             ),
           ),
         ],
       ),
+    );
+  }
+}
+
+class _QuotaSummaryBar extends StatelessWidget {
+  const _QuotaSummaryBar({required this.reading, this.accountLabel});
+
+  final _QuotaReading reading;
+  final String? accountLabel;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final window = reading.window;
+    final remaining = window.remainingPercent;
+    final warning = remaining != null && remaining <= 20;
+    final progressColor = warning ? AppColors.amber : AppColors.violet;
+    final label = [
+      reading.summaryLabel,
+      ?accountLabel,
+      if (window.aside) '补充额度',
+    ].where((value) => value.isNotEmpty).join(' · ');
+    final resetText = window.resetAt == null
+        ? '重置时间未知'
+        : _resetLabel(window.resetAt!);
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Row(
+          children: [
+            Expanded(
+              child: Text(
+                label,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: theme.textTheme.bodySmall?.copyWith(
+                  color: theme.colorScheme.onSurface,
+                  fontWeight: FontWeight.w500,
+                ),
+              ),
+            ),
+            const SizedBox(width: 8),
+            Text(
+              _remainingLabel(window),
+              style: theme.textTheme.bodySmall?.copyWith(
+                color: warning ? AppColors.amber : theme.colorScheme.onSurface,
+                fontFeatures: const [FontFeature.tabularFigures()],
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 4),
+        ClipRRect(
+          borderRadius: BorderRadius.circular(2),
+          child: LinearProgressIndicator(
+            value: remaining == null || window.unlimited || window.textOnly
+                ? null
+                : (remaining / 100).clamp(0, 1),
+            minHeight: 4,
+            backgroundColor: theme.dividerColor,
+            color: progressColor,
+          ),
+        ),
+        const SizedBox(height: 2),
+        Text(
+          resetText,
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          style: theme.textTheme.bodySmall?.copyWith(fontSize: 11),
+        ),
+      ],
     );
   }
 }

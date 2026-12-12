@@ -20,15 +20,26 @@ import java.util.concurrent.TimeUnit
 import org.json.JSONObject
 
 class MagpieWidgetProvider : AppWidgetProvider() {
+    override fun onReceive(context: Context, intent: Intent) {
+        super.onReceive(context, intent)
+        if (intent.action == ACTION_REFRESH) {
+            enqueueRefresh(context)
+        }
+    }
     override fun onEnabled(context: Context) {
         val constraints = Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build()
         val job = PeriodicWorkRequestBuilder<WidgetWorker>(15, TimeUnit.MINUTES).setConstraints(constraints).build()
         WorkManager.getInstance(context).enqueueUniquePeriodicWork("magpie-widgets", ExistingPeriodicWorkPolicy.KEEP, job)
+        enqueueRefresh(context)
     }
-    override fun onDisabled(context: Context) { WorkManager.getInstance(context).cancelUniqueWork("magpie-widgets") }
+    override fun onDisabled(context: Context) {
+        WorkManager.getInstance(context).cancelUniqueWork("magpie-widgets")
+        WorkManager.getInstance(context).cancelUniqueWork("magpie-widgets-refresh")
+    }
     override fun onUpdate(context: Context, manager: AppWidgetManager, ids: IntArray) {
         val store = WidgetStore(context)
         ids.forEach { store.ensureDefaultBinding(it); render(context, it, store) }
+        enqueueRefresh(context)
     }
     override fun onAppWidgetOptionsChanged(context: Context, manager: AppWidgetManager, id: Int, options: Bundle) {
         val store = WidgetStore(context)
@@ -40,7 +51,13 @@ class MagpieWidgetProvider : AppWidgetProvider() {
         ids.forEach { edit.remove("widget.$it") }; edit.apply()
     }
     companion object {
+        internal const val ACTION_REFRESH = "com.magpie.mobilemonitor.ACTION_REFRESH_WIDGETS"
         internal val templates = linkedMapOf("status" to "网关状态", "browser" to "浏览器连接", "routes" to "路由", "tokens" to "Token", "quota" to "额度")
+        internal fun enqueueRefresh(context: Context) {
+            val constraints = Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build()
+            val request = OneTimeWorkRequestBuilder<WidgetWorker>().setConstraints(constraints).build()
+            WorkManager.getInstance(context).enqueueUniqueWork("magpie-widgets-refresh", ExistingWorkPolicy.KEEP, request)
+        }
         internal fun render(context: Context, widget: Int, store: WidgetStore = WidgetStore(context)) {
             val manager = AppWidgetManager.getInstance(context)
             val height = store.heightDp(widget)
@@ -201,6 +218,11 @@ class MagpieWidgetProvider : AppWidgetProvider() {
                     .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
                 view.setOnClickPendingIntent(R.id.widget_root, PendingIntent.getActivity(context, widget, intent,
                     PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT))
+                val refreshIntent = Intent(context, MagpieWidgetProvider::class.java).setAction(ACTION_REFRESH)
+                val refreshPending = PendingIntent.getBroadcast(context, widget, refreshIntent,
+                    PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+                view.setOnClickPendingIntent(R.id.widget_time, refreshPending)
+                view.setOnClickPendingIntent(R.id.widget_route_time, refreshPending)
             }
             return view
         }
