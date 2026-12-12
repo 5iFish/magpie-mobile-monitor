@@ -69,29 +69,12 @@ class MonitorPage extends StatelessWidget {
           trailing: _CountIndicator(routeState.activeCount),
         ),
         const SizedBox(height: 12),
-        if (active.isEmpty)
-          const _IdleLine()
-        else ...[
-          _FeaturedRoute(
-            route: active.first,
-            onTap: () => onRouteSelected(active.first.current.id),
-          ),
-          for (final route in active.skip(1))
-            _SecondaryRoute(
-              route: route,
-              onTap: () => onRouteSelected(route.current.id),
-            ),
-        ],
-        if (routeState.recentRoutes.isNotEmpty) ...[
-          const SizedBox(height: 28),
-          const _SectionHeading(title: '最近请求'),
-          const SizedBox(height: 8),
-          for (final route in routeState.recentRoutes.take(4))
-            _RecentRouteRow(
-              route: route,
-              onTap: () => onRouteSelected(route.current.id),
-            ),
-        ],
+        _RouteCards(
+          key: ValueKey(instance!.id),
+          active: active,
+          recent: routeState.recentRoutes,
+          onSelected: onRouteSelected,
+        ),
       ],
       DashboardModule.tokenUsage: [
         _TokenReading(summary: summary, isSynchronizing: isSynchronizing),
@@ -303,34 +286,89 @@ class _IdleLine extends StatelessWidget {
   }
 }
 
-class _FeaturedRoute extends StatelessWidget {
-  const _FeaturedRoute({required this.route, required this.onTap});
-  final ObservedRoute route;
-  final VoidCallback onTap;
+class _RouteCards extends StatefulWidget {
+  const _RouteCards({
+    super.key,
+    required this.active,
+    required this.recent,
+    required this.onSelected,
+  });
+  final List<ObservedRoute> active, recent;
+  final ValueChanged<String> onSelected;
 
   @override
-  Widget build(BuildContext context) => Material(
-    color: Theme.of(context).colorScheme.surface,
-    borderRadius: BorderRadius.circular(18),
-    child: InkWell(
-      onTap: onTap,
-      borderRadius: BorderRadius.circular(18),
-      child: Padding(
-        padding: const EdgeInsets.all(16),
-        child: RouteAttemptPath(key: ValueKey(route.current.id), route: route),
-      ),
-    ),
-  );
+  State<_RouteCards> createState() => _RouteCardsState();
 }
 
-class _SecondaryRoute extends StatelessWidget {
-  const _SecondaryRoute({required this.route, required this.onTap});
+class _RouteCardsState extends State<_RouteCards> {
+  // request_finished moves the route into recent immediately. Keep its keyed
+  // card until the incoming reply lands, without changing the live count.
+  final _returning = <String>{};
+
+  @override
+  void didUpdateWidget(_RouteCards oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    final completed = widget.recent
+        .where((r) => r.current.phase == 'done')
+        .map((r) => r.current.id)
+        .toSet();
+    _returning.addAll(oldWidget.active.map((r) => r.current.id));
+    _returning.retainAll(completed);
+    _returning.removeAll(widget.active.map((r) => r.current.id));
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final cards = [
+      ...widget.active,
+      ...widget.recent.where((r) => _returning.contains(r.current.id)),
+    ];
+    final recent = widget.recent
+        .where((r) => !_returning.contains(r.current.id))
+        .take(4);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        if (cards.isEmpty) const _IdleLine(),
+        for (final (index, route) in cards.indexed)
+          _RouteCard(
+            key: ValueKey(route.current.id),
+            route: route,
+            compact: index != 0,
+            onTap: () => widget.onSelected(route.current.id),
+            onFinished: () =>
+                setState(() => _returning.remove(route.current.id)),
+          ),
+        if (recent.isNotEmpty) ...[
+          const SizedBox(height: 28),
+          const _SectionHeading(title: '最近请求'),
+          const SizedBox(height: 8),
+          for (final route in recent)
+            _RecentRouteRow(
+              route: route,
+              onTap: () => widget.onSelected(route.current.id),
+            ),
+        ],
+      ],
+    );
+  }
+}
+
+class _RouteCard extends StatelessWidget {
+  const _RouteCard({
+    super.key,
+    required this.route,
+    required this.compact,
+    required this.onTap,
+    required this.onFinished,
+  });
   final ObservedRoute route;
-  final VoidCallback onTap;
+  final bool compact;
+  final VoidCallback onTap, onFinished;
 
   @override
   Widget build(BuildContext context) => Padding(
-    padding: const EdgeInsets.only(bottom: 8),
+    padding: EdgeInsets.only(top: compact ? 8 : 0),
     child: Material(
       color: Theme.of(context).colorScheme.surface,
       borderRadius: BorderRadius.circular(16),
@@ -338,21 +376,21 @@ class _SecondaryRoute extends StatelessWidget {
         onTap: onTap,
         borderRadius: BorderRadius.circular(16),
         child: Padding(
-          padding: const EdgeInsets.all(12),
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Text(
-                route.current.agent,
-                style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                  fontWeight: FontWeight.w500,
+              if (compact)
+                Text(
+                  route.current.agent,
+                  style: Theme.of(context).textTheme.bodyMedium
+                      ?.copyWith(fontWeight: FontWeight.w500),
                 ),
-              ),
-              const SizedBox(height: 6),
               RouteAttemptPath(
                 key: ValueKey(route.current.id),
                 route: route,
-                compact: true,
+                compact: compact,
+                onFlightFinished: onFinished,
               ),
             ],
           ),
@@ -551,8 +589,7 @@ class QuotaReadings extends StatelessWidget {
         else if (!expanded)
           for (final summary in summaries)
             _QuotaLine(
-              quota: summary.reading.quota,
-              window: summary.reading.window,
+              reading: summary.reading,
               hideProviderAlias: hideProviderAliases,
               title: summary.title,
               showAccountAlias: true,
@@ -600,10 +637,20 @@ class _QuotaPoolGroup {
 }
 
 class _QuotaReading {
-  _QuotaReading(this.quota, this.window);
+  _QuotaReading(this.quota, this.window, {String? pool, String? label})
+    : pool = pool ?? window.pool,
+      label = label ?? _poolWindowLabel(window);
 
   final ProviderQuota quota;
   final QuotaWindow window;
+  final String? pool;
+  final String label;
+
+  String get summaryLabel => pool == null
+      ? window.name
+      : label.isEmpty
+      ? pool!
+      : '$pool · $label';
 }
 
 List<_QuotaSupplierGroup> _quotaSuppliers(List<ProviderQuota> quotas) {
@@ -632,7 +679,7 @@ List<_QuotaAccountGroup> _quotaAccounts(_QuotaSupplierGroup supplier) {
     ]);
     final group = accounts.putIfAbsent(id, () => _QuotaAccountGroup(id, quota));
     for (final reading in _quotaReadings(quota)) {
-      final pool = reading.window.pool?.trim();
+      final pool = reading.pool?.trim();
       if (pool == null || pool.isEmpty) {
         group.unpooled.add(reading);
         continue;
@@ -657,7 +704,110 @@ List<_QuotaAccountGroup> _quotaAccounts(_QuotaSupplierGroup supplier) {
   return accounts.values.toList();
 }
 
+final _agyProvider = RegExp(
+  r'(?:^|[^a-z0-9])(?:agy|antigravity)(?:$|[^a-z0-9])',
+  caseSensitive: false,
+);
+final _agyPoolLabel = RegExp(
+  r'^(?:gemini|claude\s*(?:&|/|and|\+)\s*(?:gpt(?:-oss)?|codex))(?: models)?$',
+  caseSensitive: false,
+);
+final _agyModel = RegExp(
+  r'(?:^|[ /:_-])(gemini|claude|gpt|codex|opus|sonnet|haiku)(?=$|[^a-z])',
+  caseSensitive: false,
+);
+
+String? _agyFamily(String name) {
+  final match = _agyModel.firstMatch(name);
+  if (match == null) return null;
+  return match[1]!.toLowerCase() == 'gemini' ? 'Gemini' : 'Claude & GPT';
+}
+
+// Magpie's GUI has familyWindows in addition to poolWindows. The gateway's
+// QuotaSpan omits model/family, even when it sends a model without a pool.
+List<_QuotaReading> _agyReadings(ProviderQuota quota) {
+  final others = <_QuotaReading>[];
+  final shared = <(String, String), _QuotaReading>{};
+  final models = <QuotaWindow>[];
+  final pools = <String>{};
+  for (final w in quota.windows) {
+    if (w.lane.isNotEmpty || w.textOnly || w.unlimited) {
+      others.add(_QuotaReading(quota, w));
+      continue;
+    }
+    final parts = w.name.split(' · ');
+    final label = parts.last.trim();
+    final period = _quotaWindowPeriodLabel(label);
+    final prefix = parts.length == 2 ? parts.first.trim() : null;
+    final familyLabel = prefix != null && _agyPoolLabel.hasMatch(prefix);
+    final pool = w.pool ?? (familyLabel ? _agyFamily(prefix) : null);
+    // A model may have a period suffix of its own. Only a pool heading or
+    // a bare period identifies an aggregate, even if the model has a pool.
+    if (pool != null &&
+        period != null &&
+        (prefix == null
+            ? _agyFamily(label) == null
+            : prefix == pool || familyLabel)) {
+      pools.add(pool);
+      shared[(pool, period)] = _QuotaReading(
+        quota,
+        w,
+        pool: pool,
+        label: label,
+      );
+    } else {
+      models.add(w);
+    }
+  }
+
+  final fallback = <(String, String), _QuotaReading>{};
+  for (final w in models) {
+    final family = _agyFamily(w.pool ?? '') ?? _agyFamily(w.name);
+    if (family == null) {
+      others.add(_QuotaReading(quota, w));
+      continue;
+    }
+    // Keep a separately reported model pool (e.g. Gemini 4 Argon). A
+    // model's own name alone does not establish a separate allowance.
+    final pool = pools.contains(w.pool)
+        ? w.pool!
+        : pools.firstWhere(
+            (p) => !p.contains(RegExp(r'\d')) && _agyFamily(p) == family,
+            orElse: () => family,
+          );
+    final named = _quotaWindowPeriodLabel(w.name);
+    // As in PooledWindows, a model without a span reports its short
+    // window. A reset that matches a reported week belongs to that week.
+    final matching = shared.entries
+        .where(
+          (entry) =>
+              entry.key.$1 == pool &&
+              w.resetAt != null &&
+              w.resetAt == entry.value.window.resetAt,
+        )
+        .firstOrNull;
+    final period = named ?? matching?.key.$2 ?? '5h';
+    final key = (pool, period);
+    if (shared.containsKey(key)) continue;
+    final reading = _QuotaReading(
+      quota,
+      w,
+      pool: pool,
+      label: named ?? (pools.contains(pool) ? '5 小时' : ''),
+    );
+    final previous = fallback[key];
+    if (previous == null || _compareQuotaReadings(reading, previous) < 0) {
+      fallback[key] = reading;
+    }
+  }
+  return [...shared.values, ...fallback.values, ...others];
+}
+
 List<_QuotaReading> _quotaReadings(ProviderQuota quota) {
+  if (_agyProvider.hasMatch(quota.provider) ||
+      _agyProvider.hasMatch(quota.name)) {
+    return _agyReadings(quota);
+  }
   final readings = <_QuotaReading>[];
   final pooled = <String, List<_QuotaReading>>{};
   final poolPeriods = <String, Set<String>>{};
@@ -730,6 +880,11 @@ String _quotaWindowPeriod(ProviderQuota quota, QuotaWindow window) {
 }
 
 String? _quotaWindowPeriodLabel(String label) {
+  final localized = RegExp(r'(\d+)\s*(小时|天)').firstMatch(label);
+  if (localized != null) {
+    return '${localized[1]}${localized[2] == '小时' ? 'h' : 'd'}';
+  }
+  if (label == '每周' || label == '本周') return '7d';
   final hours = RegExp(
     r'\b(\d+)\s*(?:hours?|hrs?|h)\b',
     caseSensitive: false,
@@ -831,7 +986,7 @@ class _QuotaSupplierCard extends StatelessWidget {
               for (final entry in pool.readings)
                 _QuotaDetailLine(
                   window: entry.window,
-                  title: _poolWindowLabel(entry.window),
+                  title: entry.label.isEmpty ? '模型最低余量' : entry.label,
                   showAside: entry.window.aside,
                 ),
             ],
@@ -971,15 +1126,13 @@ class _AccountQuotaObservation extends StatelessWidget {
 
 class _QuotaLine extends StatelessWidget {
   const _QuotaLine({
-    required this.quota,
-    required this.window,
+    required this.reading,
     required this.hideProviderAlias,
     this.title,
     this.showAccountAlias = false,
     this.followed = false,
   });
-  final ProviderQuota quota;
-  final QuotaWindow window;
+  final _QuotaReading reading;
   final bool hideProviderAlias;
   final String? title;
   final bool showAccountAlias;
@@ -987,6 +1140,8 @@ class _QuotaLine extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final quota = reading.quota;
+    final window = reading.window;
     final theme = Theme.of(context);
     final remaining = window.remainingPercent;
     final warning = remaining != null && remaining <= 20;
@@ -999,7 +1154,7 @@ class _QuotaLine extends StatelessWidget {
         : account;
     final subtitle = [
       if (followed) '已关注',
-      if (showAccountAlias) ...[window.name, accountLabel],
+      if (showAccountAlias) ...[reading.summaryLabel, accountLabel],
       if (window.aside) '补充额度',
     ].whereType<String>().where((value) => value.isNotEmpty).join(' · ');
     final remainingLabel = _remainingLabel(window);

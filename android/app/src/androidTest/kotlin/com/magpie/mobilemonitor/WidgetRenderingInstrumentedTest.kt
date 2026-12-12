@@ -37,7 +37,8 @@ class WidgetRenderingInstrumentedTest : IsolatedWidgetTest() {
         save(snapshot())
         val full = render("routes", height = 85)
         assertEquals("fixture-provider", full.text(R.id.widget_value))
-        assertEquals("agent · model · 已回退 · 还有 1 个请求", full.text(R.id.widget_detail))
+        assertEquals("agent → fixture-provider", full.text(R.id.widget_title))
+        assertEquals("model · 已回退 · 还有 1 个请求", full.text(R.id.widget_detail))
         assertEquals(View.VISIBLE, full.visibilityOf(R.id.widget_detail))
         assertEquals(View.VISIBLE, full.visibilityOf(R.id.widget_elapsed))
         val small = render("routes", height = 84)
@@ -49,6 +50,52 @@ class WidgetRenderingInstrumentedTest : IsolatedWidgetTest() {
         val idle = render("routes")
         assertEquals("现在空闲", idle.text(R.id.widget_value))
         assertEquals(View.GONE, idle.visibilityOf(R.id.widget_elapsed))
+    }
+
+    fun testActiveRouteHasAFlightAndReapplyingIdleOrStaleHidesIt() {
+        val data = snapshot()
+        data.getJSONObject("route").put("phase", "responding")
+        save(data)
+        val active = render("routes", height = 176)
+        assertEquals(View.GONE, active.visibilityOf(R.id.widget_value))
+        assertEquals(View.VISIBLE, active.visibilityOf(R.id.widget_route_stage))
+        assertEquals(View.VISIBLE, active.visibilityOf(R.id.widget_route_labels))
+        assertEquals("agent", active.text(R.id.widget_route_agent))
+        assertEquals("fixture-provider", active.text(R.id.widget_route_provider))
+        runTestOnUiThread {
+            val density = context.resources.displayMetrics.density
+            for (height in listOf(78, 95, 176)) {
+                MagpieWidgetProvider.viewsFor(context, firstWidget, store, height, now).reapply(context, active)
+                val widthPx = (318 * density).toInt()
+                val heightPx = (height * density).toInt()
+                active.measure(View.MeasureSpec.makeMeasureSpec(widthPx, View.MeasureSpec.EXACTLY),
+                    View.MeasureSpec.makeMeasureSpec(heightPx, View.MeasureSpec.EXACTLY))
+                active.layout(0, 0, widthPx, heightPx)
+                val stage = active.findViewById<View>(R.id.widget_route_stage)
+                assertTrue("Flight spans the card at ${height}dp", stage.width > widthPx * 0.85)
+                assertTrue("Room for flight at ${height}dp", stage.height > heightPx * 0.35)
+            }
+        }
+        val animated = android.animation.ValueAnimator.areAnimatorsEnabled()
+        val flight = active.findViewById<android.widget.ProgressBar>(R.id.widget_flight)
+        assertTrue(flight.indeterminateDrawable is android.graphics.drawable.AnimatedVectorDrawable)
+        assertEquals(if (animated) View.VISIBLE else View.GONE, flight.visibility)
+        assertEquals(if (animated) View.GONE else View.VISIBLE, active.visibilityOf(R.id.widget_flight_still))
+        runTestOnUiThread {
+            val preview = MagpieWidgetProvider.viewsFor(context, firstWidget, store, 140, now, preview = true).apply(context, null)
+            assertEquals(View.VISIBLE, preview.visibilityOf(R.id.widget_flight_still))
+            assertEquals(View.GONE, preview.visibilityOf(R.id.widget_flight))
+        }
+        for (state in listOf(snapshot().put("activeCount", 0), snapshot().put("routeObservedAt", now.minusSeconds(900).toString()))) {
+            save(state)
+            runTestOnUiThread { MagpieWidgetProvider.viewsFor(context, firstWidget, store, 140, now).reapply(context, active) }
+            assertEquals(View.GONE, active.visibilityOf(R.id.widget_flight))
+            assertEquals(View.GONE, active.visibilityOf(R.id.widget_flight_still))
+        }
+        save(snapshot())
+        val tokens = render("tokens")
+        assertEquals(View.GONE, tokens.visibilityOf(R.id.widget_flight))
+        assertEquals(View.GONE, tokens.visibilityOf(R.id.widget_flight_still))
     }
 
     fun testTokensUseTheBoundPeriodAndItsOwnObservationTime() {

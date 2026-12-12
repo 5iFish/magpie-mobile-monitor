@@ -40,10 +40,10 @@ void main() {
         tester.getTopLeft(find.text('Magpie')).dx,
         lessThan(tester.getTopLeft(find.text('第 1 次尝试')).dx),
       );
-      expect(
-        tester.getTopLeft(find.text('第 1 次尝试')).dx,
-        lessThan(tester.getTopLeft(find.text('第 2 次尝试')).dx),
-      );
+      final first = tester.getTopLeft(find.text('第 1 次尝试'));
+      final second = tester.getTopLeft(find.text('第 2 次尝试'));
+      expect(first.dx, second.dx);
+      expect(first.dy, lessThan(second.dy));
       expect(find.byKey(const ValueKey('route-bird')), findsOneWidget);
       expect(find.byType(AnimatedSize), findsWidgets);
       expect(find.byType(AnimatedSwitcher), findsWidgets);
