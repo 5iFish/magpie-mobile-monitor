@@ -707,7 +707,7 @@ class _PathLayout {
     final outerPadding = compact ? 4.0 : 6.0;
     final maxNodeWidth = compact ? 112.0 : 136.0;
     final desiredGap = compact ? 10.0 : 16.0;
-    final height = compact ? 142.0 : 184.0;
+    final height = compact ? 142.0 : 196.0;
     final viewport = constraints.maxWidth.isFinite && constraints.maxWidth > 0
         ? constraints.maxWidth
         : 320.0;
