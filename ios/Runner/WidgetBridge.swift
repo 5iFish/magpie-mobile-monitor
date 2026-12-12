@@ -55,6 +55,12 @@ final class WidgetBridge {
                     DispatchQueue.main.async { reply(Array(Set(ids))) }
                 }
             case "takeLink": let value = self.pending; self.pending = nil; reply(value)
+            case "widgetPreferences":
+                if let raw = call.arguments as? String {
+                    prefs.set(raw, forKey: "widget_preferences")
+                    self.reload()
+                }
+                reply(nil)
             case "backgroundFinished": reply(nil); backgroundDone?(call.arguments as? Bool == true)
             default: reply(FlutterMethodNotImplemented)
             }

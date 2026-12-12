@@ -1,5 +1,9 @@
-<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
     <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <application
         android:label="Magpie"
         android:name="${applicationName}"
@@ -29,13 +33,29 @@
                 <category android:name="android.intent.category.LAUNCHER"/>
             </intent-filter>
         </activity>
-        <receiver android:name=".MagpieWidgetProvider" android:exported="false" android:label="Magpie">
+        <receiver android:name=".MagpieWidgetSmallProvider" android:exported="false" android:label="Magpie · 小 (2×2)">
+            <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE"/></intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/magpie_widget_small_info"/>
+        </receiver>
+        <receiver android:name=".MagpieWidgetProvider" android:exported="false" android:label="Magpie · 中 (2×4)">
             <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE"/></intent-filter>
             <meta-data android:name="android.appwidget.provider" android:resource="@xml/magpie_widget_info"/>
+        </receiver>
+        <receiver android:name=".MagpieWidgetLargeProvider" android:exported="false" android:label="Magpie · 大 (4×4)">
+            <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE"/></intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/magpie_widget_large_info"/>
         </receiver>
         <activity android:name=".MagpieWidgetConfigureActivity" android:exported="true" android:theme="@style/WidgetConfigureTheme">
             <intent-filter><action android:name="android.appwidget.action.APPWIDGET_CONFIGURE"/></intent-filter>
         </activity>
+        <service
+            android:name=".WidgetLiveService"
+            android:exported="false"
+            android:foregroundServiceType="dataSync" />
+        <service
+            android:name="androidx.work.impl.foreground.SystemForegroundService"
+            android:foregroundServiceType="dataSync"
+            tools:node="merge" />
         <!-- Don't delete the meta-data below.
              This is used by the Flutter tool to generate GeneratedPluginRegistrant.java -->
         <meta-data

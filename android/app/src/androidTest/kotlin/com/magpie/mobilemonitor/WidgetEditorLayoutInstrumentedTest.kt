@@ -23,21 +23,28 @@ class WidgetEditorLayoutInstrumentedTest : IsolatedWidgetTest() {
         assertEquals("Preview must not save", original.toString(), store.binding(firstWidget).toString())
     }
 
-    fun testNewWidgetDoesNotRequireALauncherEditorAndDefaultsToRoutes() {
+    fun testNewWidgetDoesNotRequireALauncherEditorAndDefaultsBySize() {
         val manager = AppWidgetManager.getInstance(context)
         val host = AppWidgetHost(context, 0x4d48)
-        val id = host.allocateAppWidgetId()
-        try {
-            catalog(firstId to account("Selected").put("selected", true))
-            val component = ComponentName(context, MagpieWidgetProvider::class.java)
-            assertTrue(manager.bindAppWidgetIdIfAllowed(id, component))
-            assertNull("The launcher should not ask for an editor", manager.getAppWidgetInfo(id).configure)
-            val config = store.ensureDefaultBinding(id)
-            assertEquals("routes", config.getString("template"))
-            assertEquals(firstId, config.getString("id"))
-        } finally {
-            host.deleteAppWidgetId(id)
-            store.preferences.edit().remove("widget.$id").apply()
+        val cases = listOf(
+            MagpieWidgetSmallProvider::class.java to "routes",
+            MagpieWidgetProvider::class.java to "overview",
+            MagpieWidgetLargeProvider::class.java to "overview",
+        )
+        catalog(firstId to account("Selected").put("selected", true))
+        for ((providerClass, expectedTemplate) in cases) {
+            val id = host.allocateAppWidgetId()
+            try {
+                val component = ComponentName(context, providerClass)
+                assertTrue(manager.bindAppWidgetIdIfAllowed(id, component))
+                assertNull("The launcher should not ask for an editor", manager.getAppWidgetInfo(id).configure)
+                val config = store.ensureDefaultBinding(id)
+                assertEquals(providerClass.simpleName, expectedTemplate, config.getString("template"))
+                assertEquals(firstId, config.getString("id"))
+            } finally {
+                host.deleteAppWidgetId(id)
+                store.preferences.edit().remove("widget.$id").apply()
+            }
         }
     }
 }

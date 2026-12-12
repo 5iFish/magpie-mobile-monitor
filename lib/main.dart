@@ -377,6 +377,7 @@ class _MagpieHomeState extends State<MagpieHome> with WidgetsBindingObserver {
     WidgetsBinding.instance.addObserver(this);
     widget.controller.addListener(_onControllerChanged);
     widget.controller.setForeground(true);
+    unawaited(_bridge.setAppForeground(true));
     widgetChannel.setMethodCallHandler((call) async {
       if (call.method == 'linkAvailable') await _takeWidgetLink();
     });
@@ -389,8 +390,13 @@ class _MagpieHomeState extends State<MagpieHome> with WidgetsBindingObserver {
     final foreground = state == AppLifecycleState.resumed;
     widget.controller.setForeground(foreground);
     if (foreground) {
+      unawaited(_bridge.setAppForeground(true));
       unawaited(_takeWidgetLink());
       _writeWidgetSnapshot();
+    } else if (state == AppLifecycleState.paused) {
+      unawaited(_writeWidgetSnapshot().whenComplete(
+        () => _bridge.setAppForeground(false),
+      ));
     }
   }
 
@@ -453,6 +459,13 @@ class _MagpieHomeState extends State<MagpieHome> with WidgetsBindingObserver {
     }
     if (!mounted) return;
     Navigator.of(context).popUntil((r) => r.isFirst);
+    if (link.queryParameters['action'] == 'follows') {
+      setState(() => _destination = 0);
+      if (id != null && id.isNotEmpty) {
+        unawaited(_manageFollows(id));
+      }
+      return;
+    }
     final type = link.queryParameters['template'];
     setState(() {
       _period = link.queryParameters['period'] == '7d'
@@ -474,24 +487,41 @@ class _MagpieHomeState extends State<MagpieHome> with WidgetsBindingObserver {
     Navigator.of(context).push<void>(
       MaterialPageRoute(
         builder: (context) => Scaffold(
-          appBar: AppBar(title: const Text('额度窗口')),
-          body: ListenableBuilder(
-            listenable: widget.controller,
-            builder: (_, _) => ListView(
-              padding: const EdgeInsets.all(20),
-              children: [
-                QuotaReadings(
-                  quotas: widget.controller.quotas,
-                  observedAt: widget.controller.usage.quotaObservedAt(
-                    widget.controller.selectedInstance?.id ?? '',
-                  ),
-                  isStale: widget.controller.isStale,
-                  expanded: true,
-                  gatewayId: widget.controller.selectedInstance?.id,
-                  follows: _quotaFollows.value,
-                  hideProviderAliases: _hideProviderAliases,
+          appBar: AppBar(
+            title: const Text('额度窗口'),
+            actions: [
+              if (widget.controller.selectedInstance != null)
+                TextButton.icon(
+                  onPressed: () {
+                    final id = widget.controller.selectedInstance?.id;
+                    if (id != null) unawaited(_manageFollows(id));
+                  },
+                  icon: const Icon(Icons.star_outline_rounded, size: 18),
+                  label: const Text('管理关注'),
                 ),
-              ],
+            ],
+          ),
+          body: ListenableBuilder(
+            listenable: Listenable.merge([widget.controller, _quotaFollows]),
+            builder: (_, _) => RefreshIndicator.adaptive(
+              onRefresh: widget.controller.refreshQuotas,
+              child: ListView(
+                physics: const AlwaysScrollableScrollPhysics(),
+                padding: const EdgeInsets.all(20),
+                children: [
+                  QuotaReadings(
+                    quotas: widget.controller.quotas,
+                    observedAt: widget.controller.usage.quotaObservedAt(
+                      widget.controller.selectedInstance?.id ?? '',
+                    ),
+                    isStale: widget.controller.isStale,
+                    expanded: true,
+                    gatewayId: widget.controller.selectedInstance?.id,
+                    follows: _quotaFollows.value,
+                    hideProviderAliases: _hideProviderAliases,
+                  ),
+                ],
+              ),
             ),
           ),
         ),
@@ -586,9 +616,11 @@ class _MagpieHomeState extends State<MagpieHome> with WidgetsBindingObserver {
   @override
   Widget build(BuildContext context) {
     final controller = widget.controller;
+    final activeRoutes = controller.routes.state.activeCount;
     final pages = <Widget>[
       MonitorPage(
         instance: controller.selectedInstance,
+        instances: controller.instances,
         routeState: controller.routes.state,
         summary: controller.summary,
         quotas: controller.quotas,
@@ -604,7 +636,10 @@ class _MagpieHomeState extends State<MagpieHome> with WidgetsBindingObserver {
         onRefresh: controller.refreshSelected,
         onRouteSelected: (id) => unawaited(_openRoute(id)),
         onAddGateway: () => unawaited(_openGatewayForm()),
+        onSelectGateway: (id) => unawaited(controller.selectGateway(id)),
         onQuotas: _openQuotas,
+        onOpenUsage: () => _selectDestination(2),
+        onOpenRoutes: () => _selectDestination(1),
         onManageGateways: () => setState(() => _destination = 3),
       ),
       RouteListPage(
@@ -613,6 +648,7 @@ class _MagpieHomeState extends State<MagpieHome> with WidgetsBindingObserver {
         ledgerRows: _rows,
         onRouteSelected: (id) => unawaited(_openRoute(id)),
         onRefresh: controller.refreshSelected,
+        onAddGateway: () => unawaited(_openGatewayForm()),
       ),
       UsagePage(
         instance: controller.selectedInstance,
@@ -631,6 +667,7 @@ class _MagpieHomeState extends State<MagpieHome> with WidgetsBindingObserver {
         onRouteSelected: (id) => unawaited(_openRoute(id)),
         onShowLedgerChanged: (value) => setState(() => _showLedger = value),
         showLedger: _showLedger,
+        onAddGateway: () => unawaited(_openGatewayForm()),
       ),
       SettingsPage(
         controller: controller,
@@ -679,23 +716,31 @@ class _MagpieHomeState extends State<MagpieHome> with WidgetsBindingObserver {
       bottomNavigationBar: NavigationBar(
         selectedIndex: _destination,
         onDestinationSelected: _selectDestination,
-        destinations: const [
-          NavigationDestination(
+        destinations: [
+          const NavigationDestination(
             icon: Icon(Icons.monitor_heart_outlined),
             selectedIcon: Icon(Icons.monitor_heart_rounded),
             label: AppCopy.monitor,
           ),
           NavigationDestination(
-            icon: Icon(Icons.alt_route_outlined),
-            selectedIcon: Icon(Icons.alt_route_rounded),
+            icon: Badge.count(
+              count: activeRoutes,
+              isLabelVisible: activeRoutes > 0,
+              child: const Icon(Icons.alt_route_outlined),
+            ),
+            selectedIcon: Badge.count(
+              count: activeRoutes,
+              isLabelVisible: activeRoutes > 0,
+              child: const Icon(Icons.alt_route_rounded),
+            ),
             label: AppCopy.routes,
           ),
-          NavigationDestination(
+          const NavigationDestination(
             icon: Icon(Icons.data_usage_outlined),
             selectedIcon: Icon(Icons.data_usage_rounded),
             label: AppCopy.usage,
           ),
-          NavigationDestination(
+          const NavigationDestination(
             icon: Icon(Icons.tune_outlined),
             selectedIcon: Icon(Icons.tune_rounded),
             label: AppCopy.settings,
@@ -721,6 +766,7 @@ class _GatewayFormPageState extends State<GatewayFormPage> {
   late final TextEditingController _name;
   late final TextEditingController _address;
   final _secret = TextEditingController();
+  bool _obscureSecret = true;
   bool _saving = false;
   String? _error;
 
@@ -854,29 +900,60 @@ class _GatewayFormPageState extends State<GatewayFormPage> {
           TextFormField(
             controller: _secret,
             enabled: !_saving,
-            obscureText: true,
+            obscureText: _obscureSecret,
             autocorrect: false,
             enableSuggestions: false,
             decoration: InputDecoration(
               labelText: '网关密钥',
               hintText: widget.instance == null ? null : '保持原密钥请留空',
               helperText: '用于读取路由、用量与额度',
+              suffixIcon: IconButton(
+                tooltip: _obscureSecret ? '显示密钥' : '隐藏密钥',
+                onPressed: _saving
+                    ? null
+                    : () => setState(() => _obscureSecret = !_obscureSecret),
+                icon: Icon(
+                  _obscureSecret
+                      ? Icons.visibility_outlined
+                      : Icons.visibility_off_outlined,
+                ),
+              ),
             ),
             validator: (value) =>
                 widget.instance == null ? _required(value, '网关密钥') : null,
           ),
           if (_error != null) ...[
             const SizedBox(height: 14),
-            Text(_error!, style: const TextStyle(color: AppColors.red)),
+            Text(
+              _error!,
+              style: TextStyle(color: MagpieColors.of(context).red),
+            ),
           ],
           const SizedBox(height: 26),
           FilledButton(
             onPressed: _saving ? null : _save,
             style: FilledButton.styleFrom(minimumSize: const Size(48, 48)),
-            child: Text(_saving ? '保存并检查连接…' : '保存并检查连接'),
+            child: _saving
+                ? const Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      SizedBox.square(
+                        dimension: 16,
+                        child: CircularProgressIndicator(strokeWidth: 2),
+                      ),
+                      SizedBox(width: 10),
+                      Text('保存并检查连接…'),
+                    ],
+                  )
+                : const Text('保存并检查连接'),
           ),
           const SizedBox(height: 16),
-          const Text('iPhone 局域网连接会使用“本地网络”权限。连接失败后，可在设置页查看各只读接口的状态码。'),
+          Text(
+            !kIsWeb && defaultTargetPlatform == TargetPlatform.iOS
+                ? 'iPhone 局域网连接会使用“本地网络”权限。连接失败后，可在设置页查看各只读接口的状态码。'
+                : '连接失败后，可在设置页查看各只读接口的状态码。',
+            style: Theme.of(context).textTheme.bodySmall,
+          ),
         ],
       ),
     ),

@@ -111,7 +111,9 @@ abstract class IsolatedWidgetTest : InstrumentationTestCase() {
             assertTrue(store.preferences.edit().putString("catalog", catalog.toString())
                 .remove("snapshot.$firstId").remove("snapshot.$secondId")
                 .remove("widget.$firstWidget").remove("widget.$secondWidget").remove("widget.$thirdWidget")
-                .remove(WidgetStore.WIDGET_PREFERENCES_KEY).commit())
+                .remove(WidgetStore.WIDGET_PREFERENCES_KEY)
+                .remove(WidgetStore.LIVE_SYNC_KEY)
+                .remove(WidgetStore.REFRESHING_UNTIL_KEY).commit())
         } finally {
             super.tearDown()
         }

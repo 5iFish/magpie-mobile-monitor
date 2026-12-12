@@ -4,6 +4,7 @@ import 'package:magpie_monitor/app_theme.dart';
 import 'package:magpie_monitor/routes/route_detail_page.dart';
 import 'package:magpie_monitor/routes/route_feed_parser.dart';
 import 'package:magpie_monitor/routes/route_monitor_state.dart';
+import 'package:magpie_monitor/usage/usage_models.dart';
 
 void main() {
   testWidgets(
@@ -275,6 +276,47 @@ void main() {
     expect(find.text('Magpie'), findsOneWidget);
     expect(find.text('第 1 次尝试'), findsNothing);
     expect(find.text('从这次快照开始'), findsNothing);
+  });
+
+  testWidgets('formats settled token breakdown on route detail page', (
+    tester,
+  ) async {
+    final route = _twoAttempts();
+    final routeNumber = int.parse(route.id, radix: 36);
+    final row = UsageLedgerRow(
+      id: 'l1',
+      seq: 1,
+      routeId: routeNumber,
+      time: DateTime.utc(2026, 12, 11, 10, 0, 5),
+      agent: 'codex',
+      provider: 'openai',
+      model: 'GPT-6',
+      input: 1200,
+      output: 345,
+      cacheRead: 500,
+      cacheWrite: 0,
+      status: 200,
+      failed: false,
+      origin: 'gateway',
+      providerName: 'OpenAI',
+      agentName: 'Codex',
+    );
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: buildMagpieTheme(Brightness.dark),
+        home: RouteDetailPage(
+          routeId: route.id,
+          state: _stateWith(route),
+          ledgerRows: [row],
+        ),
+      ),
+    );
+    await tester.pump();
+
+    expect(find.text('2,045 Token'), findsNWidgets(2));
+    expect(find.textContaining('1,200'), findsOneWidget);
+    expect(find.textContaining('345'), findsOneWidget);
+    expect(find.textContaining('500'), findsOneWidget);
   });
 }
 

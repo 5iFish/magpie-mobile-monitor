@@ -308,10 +308,12 @@ void main() {
       find.descendant(of: path, matching: find.text('Magpie')),
       findsOneWidget,
     );
-    expect(
-      find.descendant(of: path, matching: find.byType(Image)),
-      findsOneWidget,
-    );
+    final images = tester
+        .widgetList<Image>(find.descendant(of: path, matching: find.byType(Image)))
+        .map((widget) => (widget.image as AssetImage).assetName)
+        .toList();
+    expect(images, contains('assets/magpie-bird.png'));
+    expect(images, contains('assets/icons/claudecode-color.png'));
     expect(find.text('Claude Code'), findsOneWidget);
     expect(find.text('openai'), findsOneWidget);
     expect(find.text('已回退'), findsOneWidget);
@@ -837,6 +839,59 @@ void main() {
     expect(find.text('18%'), findsOneWidget);
     expect(find.text('暂无读数'), findsOneWidget);
     expect(find.text('家中网关'), findsOneWidget);
+    expect(find.byType(LinearProgressIndicator), findsOneWidget);
+  });
+
+  testWidgets('uses readable dark-mode token colors and hides indeterminate quota bars', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: buildMagpieTheme(Brightness.dark),
+        home: MonitorPage(
+          instance: instance,
+          routeState: RouteMonitorState.empty(),
+          summary: _summary(),
+          quotas: [
+            ProviderQuota(
+              provider: 'unlimited-provider',
+              name: 'Unlimited',
+              plan: null,
+              kind: 'subscription',
+              asOf: now,
+              readAt: now,
+              error: null,
+              windows: const [
+                QuotaWindow(
+                  name: '无限额度',
+                  usedPercent: null,
+                  remainingPercent: null,
+                  resetAt: null,
+                  unlimited: true,
+                  textOnly: false,
+                  display: null,
+                  notReadSince: null,
+                ),
+              ],
+            ),
+          ],
+          quotaObservedAt: now,
+          isSynchronizing: false,
+          isStale: false,
+          lastUpdatedAt: now,
+          onRefresh: () async {},
+          onRouteSelected: (_) {},
+          onAddGateway: () {},
+        ),
+      ),
+    );
+
+    expect(find.byType(LinearProgressIndicator), findsNothing);
+    expect(find.text('不限量'), findsOneWidget);
+    final inputRich = tester.widget<Text>(find.textContaining('940,000'));
+    final span = inputRich.textSpan! as TextSpan;
+    final valueSpan = span.children![1] as TextSpan;
+    expect(valueSpan.style?.color, MagpieColors.dark.ink);
   });
 
   testWidgets('applies the saved module order and visibility', (tester) async {

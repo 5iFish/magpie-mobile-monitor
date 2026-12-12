@@ -14,6 +14,12 @@ enum WidgetData {
               object["schemaVersion"] as? Int == 1, object["instanceId"] as? String == id else { return [:] }
         return object
     }
+    static var widgetPreferences: [String: Any] {
+        guard let raw = defaults?.string(forKey: "widget_preferences"),
+              let data = raw.data(using: .utf8),
+              let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return [:] }
+        return object
+    }
 }
 
 struct GatewayEntity: AppEntity {
@@ -55,9 +61,16 @@ struct WindowQuery: EntityQuery {
 }
 
 enum MonitorTemplate: String, AppEnum {
-    case status, browser, routes, tokens, quota
+    case overview, status, browser, routes, tokens, quota
     static var typeDisplayRepresentation: TypeDisplayRepresentation = "显示内容"
-    static var caseDisplayRepresentations: [Self: DisplayRepresentation] = [.status: "网关状态", .browser: "浏览器连接", .routes: "路由", .tokens: "Token", .quota: "额度"]
+    static var caseDisplayRepresentations: [Self: DisplayRepresentation] = [
+        .overview: "综合监控",
+        .status: "网关状态",
+        .browser: "浏览器连接",
+        .routes: "路由",
+        .tokens: "Token",
+        .quota: "额度",
+    ]
 }
 enum MonitorPeriod: String, AppEnum {
     case today, week
@@ -67,7 +80,7 @@ enum MonitorPeriod: String, AppEnum {
 struct MonitorConfiguration: WidgetConfigurationIntent {
     static var title: LocalizedStringResource = "配置 Magpie 卡片"
     @Parameter(title: "网关") var gateway: GatewayEntity?
-    @Parameter(title: "显示内容", default: .status) var template: MonitorTemplate
+    @Parameter(title: "显示内容", default: .overview) var template: MonitorTemplate
     @Parameter(title: "Token 周期", default: .today) var period: MonitorPeriod
     @Parameter(title: "额度窗口") var window: WindowEntity?
 }

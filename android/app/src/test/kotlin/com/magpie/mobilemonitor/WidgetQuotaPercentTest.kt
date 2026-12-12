@@ -17,4 +17,18 @@ class WidgetQuotaPercentTest {
         assertEquals("0%", widgetQuotaPercent(-0.1))
         assertEquals("-1%", widgetQuotaPercent(-0.5))
     }
+
+    @Test fun sizeTierAndOverviewQuotaCapacityMatchSmallMediumAndLargeCards() {
+        assertEquals(WidgetSizeTier.SMALL, widgetSizeTier(150, 140))
+        assertEquals(WidgetSizeTier.MEDIUM, widgetSizeTier(320, 140))
+        assertEquals(WidgetSizeTier.LARGE, widgetSizeTier(320, 300))
+
+        assertEquals(1, widgetOverviewQuotaCapacity(WidgetSizeTier.SMALL, activeRoute = false, height = 140))
+        assertEquals(3, widgetOverviewQuotaCapacity(WidgetSizeTier.MEDIUM, activeRoute = false, height = 150))
+        assertEquals(3, widgetOverviewQuotaCapacity(WidgetSizeTier.LARGE, activeRoute = true, height = 300))
+        assertEquals(5, widgetOverviewQuotaCapacity(WidgetSizeTier.LARGE, activeRoute = false, height = 300))
+
+        assertEquals("1.28M", formatWidgetTokens(1_280_000L))
+        assertEquals("12.3M", formatWidgetTokens(12_300_000L))
+    }
 }

@@ -42,7 +42,10 @@ class MonitorController extends ChangeNotifier {
   List<ConnectionCheck> _connectionChecks = const [];
   bool _initialized = false;
   bool _loading = false;
+  bool _checkingConnection = false;
   bool _disposed = false;
+
+  bool get checkingConnection => _checkingConnection;
 
   List<RemoteInstance> get instances => _instances;
   RemoteInstance? get selectedInstance => _selectedInstance;
@@ -147,15 +150,22 @@ class MonitorController extends ChangeNotifier {
   Future<List<ConnectionCheck>> testConnection(RemoteInstance instance) async {
     if (_selectedInstance?.id == instance.id) {
       _connectionChecks = const [];
+      _checkingConnection = true;
       _notify();
     }
-    final checks = await _remoteClient.checkConnection(instance);
-    if (_selectedInstance?.id == instance.id &&
-        _selectedInstance?.secretVersion == instance.secretVersion) {
-      _connectionChecks = checks;
-      _notify();
+    try {
+      final checks = await _remoteClient.checkConnection(instance);
+      if (_selectedInstance?.id == instance.id &&
+          _selectedInstance?.secretVersion == instance.secretVersion) {
+        _connectionChecks = checks;
+      }
+      return checks;
+    } finally {
+      if (_selectedInstance?.id == instance.id) {
+        _checkingConnection = false;
+        _notify();
+      }
     }
-    return checks;
   }
 
   Future<void> refreshSelected() async {

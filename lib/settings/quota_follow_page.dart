@@ -440,6 +440,7 @@ class _SubscriptionTile extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final palette = MagpieColors.of(context);
     final plan = entry.quota.plan?.trim() ?? '';
     return Material(
       color: Colors.transparent,
@@ -461,7 +462,7 @@ class _SubscriptionTile extends StatelessWidget {
         secondary: Icon(
           watched ? Icons.bookmark_rounded : Icons.person_outline_rounded,
           color: watched
-              ? AppColors.violet
+              ? palette.violet
               : Theme.of(context).colorScheme.outline,
           size: 20,
         ),
@@ -479,17 +480,18 @@ class _UnresolvedNotice extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
+    final palette = MagpieColors.of(context);
     return Container(
       padding: const EdgeInsets.fromLTRB(14, 13, 9, 9),
       decoration: BoxDecoration(
-        color: AppColors.amber.withValues(alpha: .08),
+        color: palette.amber.withValues(alpha: .08),
         borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: AppColors.amber.withValues(alpha: .25)),
+        border: Border.all(color: palette.amber.withValues(alpha: .25)),
       ),
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          const Icon(Icons.info_outline_rounded, color: AppColors.amber),
+          Icon(Icons.info_outline_rounded, color: palette.amber),
           const SizedBox(width: 10),
           Expanded(
             child: Column(

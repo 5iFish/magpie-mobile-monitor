@@ -33,9 +33,12 @@ class WidgetManagementPage extends StatefulWidget {
   State<WidgetManagementPage> createState() => _WidgetManagementPageState();
 }
 
-class _WidgetManagementPageState extends State<WidgetManagementPage> {
+class _WidgetManagementPageState extends State<WidgetManagementPage>
+    with WidgetsBindingObserver {
   late WidgetBridge _bridge;
   List<WidgetBinding> _bindings = const [];
+  LiveSyncStatus _liveSync = LiveSyncStatus.disabled;
+  bool _togglingLiveSync = false;
   bool _loading = true;
   String? _loadError;
   bool _initialEditHandled = false;
@@ -43,9 +46,18 @@ class _WidgetManagementPageState extends State<WidgetManagementPage> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _bridge = widget.bridge ?? WidgetBridge();
     widget.controller.addListener(_onControllerChanged);
     unawaited(_loadBindings(showLoading: false));
+    unawaited(_loadLiveSync());
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      unawaited(_loadLiveSync());
+    }
   }
 
   @override
@@ -54,6 +66,7 @@ class _WidgetManagementPageState extends State<WidgetManagementPage> {
     if (oldWidget.bridge != widget.bridge) {
       _bridge = widget.bridge ?? WidgetBridge();
       unawaited(_loadBindings());
+      unawaited(_loadLiveSync());
     }
     if (oldWidget.controller != widget.controller) {
       oldWidget.controller.removeListener(_onControllerChanged);
@@ -63,8 +76,35 @@ class _WidgetManagementPageState extends State<WidgetManagementPage> {
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     widget.controller.removeListener(_onControllerChanged);
     super.dispose();
+  }
+
+  Future<void> _loadLiveSync() async {
+    final status = await _bridge.liveSyncStatus();
+    if (mounted) setState(() => _liveSync = status);
+  }
+
+  Future<void> _toggleLiveSync(bool enabled) async {
+    if (_togglingLiveSync) return;
+    setState(() => _togglingLiveSync = true);
+    try {
+      await _bridge.setLiveSync(enabled);
+      await _loadLiveSync();
+      if (mounted) {
+        _showMessage(
+          enabled ? '已开启桌面卡片实时同步，切出应用后将持续更新。' : '已关闭实时同步，改回系统省电定时刷新。',
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _togglingLiveSync = false);
+    }
+  }
+
+  Future<void> _refreshWidgetsNow() async {
+    await _bridge.triggerWidgetRefresh();
+    if (mounted) _showMessage('已触发桌面卡片立即刷新');
   }
 
   void _onControllerChanged() {
@@ -216,7 +256,7 @@ class _WidgetManagementPageState extends State<WidgetManagementPage> {
                       ),
                       const SizedBox(height: 5),
                       Text(
-                        '点选一张已放置的卡片即可编辑；新卡片默认显示活动路由。',
+                        '点选一张已放置的卡片即可编辑；小卡默认显示活动路由，中卡和大卡默认显示综合监控。',
                         style: Theme.of(context).textTheme.bodySmall,
                       ),
                       const SizedBox(height: 24),
@@ -279,6 +319,22 @@ class _WidgetManagementPageState extends State<WidgetManagementPage> {
                           message: '请先到应用设置添加网关。现有卡片不会被自动改动。',
                         ),
                       ],
+                      const SizedBox(height: 22),
+                      Text(
+                        '卡片刷新方式',
+                        style: Theme.of(context).textTheme.titleMedium,
+                      ),
+                      const SizedBox(height: 8),
+                      _LiveSyncCard(
+                        status: _liveSync,
+                        busy: _togglingLiveSync,
+                        hasWidgets: _bindings.isNotEmpty,
+                        onToggle: _toggleLiveSync,
+                        onRefreshNow: _bindings.isEmpty
+                            ? null
+                            : _refreshWidgetsNow,
+                        onOpenBattery: () => unawaited(_bridge.openBatterySettings()),
+                      ),
                     ],
                   ),
                 ),
@@ -349,7 +405,7 @@ class _EmptyCardsState extends StatelessWidget {
           Text('还没有桌面卡片', style: Theme.of(context).textTheme.titleMedium),
           const SizedBox(height: 6),
           Text(
-            '在桌面空白处打开小组件列表并添加 Magpie；新卡片默认显示活动路由。',
+            '在桌面空白处打开小组件列表，可选择 Magpie 小（2×2）、中（2×4）或大（4×4）卡片。',
             textAlign: TextAlign.center,
             style: Theme.of(context).textTheme.bodySmall,
           ),
@@ -378,8 +434,9 @@ class _InlineNotice extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final palette = MagpieColors.of(context);
     final color = warning
-        ? AppColors.amber
+        ? palette.amber
         : Theme.of(context).colorScheme.primary;
     return Container(
       padding: const EdgeInsets.all(15),
@@ -438,9 +495,11 @@ class _WidgetBindingTile extends StatelessWidget {
     final colors = theme.colorScheme;
     final (label, icon) = _templateInfo(binding.template);
     final details = <String>[
+      binding.sizeLabel,
       gateway?.name ?? '网关未配置',
       if (binding.template == 'tokens') binding.period == '7d' ? '近七天' : '今天',
       if (binding.template == 'quota') '只显示已关注供应商',
+      if (binding.template == 'overview') '路由 · 用量 · 关注额度',
     ].join(' · ');
     return Card(
       child: InkWell(
@@ -495,6 +554,7 @@ class _WidgetBindingTile extends StatelessWidget {
 }
 
 (String, IconData) _templateInfo(String value) => switch (value) {
+  'overview' => ('综合监控', Icons.dashboard_outlined),
   'routes' => ('活动路由', Icons.alt_route_rounded),
   'tokens' => ('Token 用量', Icons.data_usage_rounded),
   'quota' => ('关注额度', Icons.speed_rounded),
@@ -525,12 +585,22 @@ class _WidgetBindingEditor extends StatefulWidget {
 }
 
 class _WidgetBindingEditorState extends State<_WidgetBindingEditor> {
-  static const _templates = <(String, String, String, IconData)>[
+  static const _allTemplates = <(String, String, String, IconData)>[
+    ('overview', '综合监控', '同屏展示实时路由、今日用量与关注额度', Icons.dashboard_outlined),
     ('routes', '活动路由', '显示当前处理阶段与路由摘要', Icons.alt_route_rounded),
     ('status', '网关状态', '查看连接状态与同步摘要', Icons.monitor_heart_rounded),
     ('tokens', 'Token 用量', '选择今天或近七天的汇总', Icons.data_usage_rounded),
     ('quota', '关注额度', '仅显示已关注订阅中的供应商', Icons.speed_rounded),
     ('browser', '浏览器连接', '远端暂未提供浏览器连接状态', Icons.language_rounded),
+  ];
+
+  bool get _supportsOverview => widget.binding.effectiveSizeTier != 'small';
+
+  List<(String, String, String, IconData)> get _visibleTemplates => [
+    for (final item in _allTemplates)
+      if ((item.$1 != 'overview' || _supportsOverview || _template == 'overview') &&
+          (item.$1 != 'browser' || _template == 'browser'))
+        item,
   ];
 
   late String _gatewayId;
@@ -559,7 +629,9 @@ class _WidgetBindingEditorState extends State<_WidgetBindingEditor> {
     window: _template == 'quota' && _gatewayId == _legacyGatewayId
         ? _legacyWindow
         : null,
+    widthDp: widget.binding.widthDp,
     heightDp: widget.binding.heightDp,
+    sizeTier: widget.binding.sizeTier,
   );
 
   @override
@@ -571,9 +643,9 @@ class _WidgetBindingEditorState extends State<_WidgetBindingEditor> {
         : gateways.length == 1
         ? gateways.single.id
         : '';
-    _template = _templates.any((item) => item.$1 == widget.binding.template)
+    _template = _allTemplates.any((item) => item.$1 == widget.binding.template)
         ? widget.binding.template
-        : 'routes';
+        : (_supportsOverview ? 'overview' : 'routes');
     _period = widget.binding.period == '7d' ? '7d' : 'today';
     _legacyGatewayId = widget.binding.template == 'quota'
         ? widget.binding.gatewayId
@@ -592,7 +664,9 @@ class _WidgetBindingEditorState extends State<_WidgetBindingEditor> {
     if (oldWidget.follows != widget.follows) {
       oldWidget.follows.removeListener(_onFollowsChanged);
       widget.follows.addListener(_onFollowsChanged);
-      if (_template == 'quota') unawaited(_requestPreview());
+      if (_template == 'quota' || _template == 'overview') {
+        unawaited(_requestPreview());
+      }
     }
   }
 
@@ -607,7 +681,9 @@ class _WidgetBindingEditorState extends State<_WidgetBindingEditor> {
   void _onFollowsChanged() {
     if (!mounted) return;
     setState(() {});
-    if (_template == 'quota') unawaited(_requestPreview());
+    if (_template == 'quota' || _template == 'overview') {
+      unawaited(_requestPreview());
+    }
   }
 
   Future<void> _loadLocalQuotas(String gatewayId) async {
@@ -681,11 +757,13 @@ class _WidgetBindingEditorState extends State<_WidgetBindingEditor> {
       setState(() {
         _previewLoading = true;
         _previewError = null;
-        _previewPng = null;
       });
     }
     try {
-      final png = await widget.bridge.previewWidgetBinding(draft, widthDp: 320);
+      final png = await widget.bridge.previewWidgetBinding(
+        draft,
+        widthDp: widget.binding.effectiveWidthDp,
+      );
       if (!mounted || request != _previewRequest) return;
       setState(() {
         _previewLoading = false;
@@ -731,6 +809,7 @@ class _WidgetBindingEditorState extends State<_WidgetBindingEditor> {
       children: [
         _EditorHeader(
           title: widget.title,
+          sizeLabel: widget.binding.sizeLabel,
           onClose: () => Navigator.pop(context),
         ),
         Expanded(
@@ -747,6 +826,7 @@ class _WidgetBindingEditorState extends State<_WidgetBindingEditor> {
                 png: _previewPng,
                 loading: _previewLoading,
                 error: _previewError,
+                height: widget.binding.effectiveSizeTier == 'large' ? 270 : 190,
                 onRetry: _requestPreview,
               ),
               const SizedBox(height: 21),
@@ -803,7 +883,7 @@ class _WidgetBindingEditorState extends State<_WidgetBindingEditor> {
                     spacing: 10,
                     runSpacing: 10,
                     children: [
-                      for (final item in _templates)
+                      for (final item in _visibleTemplates)
                         SizedBox(
                           width: tileWidth,
                           child: _TemplateCard(
@@ -833,7 +913,7 @@ class _WidgetBindingEditorState extends State<_WidgetBindingEditor> {
                       _changeDraft(period: selection.first),
                 ),
               ],
-              if (_template == 'quota') ...[
+              if (_template == 'quota' || _template == 'overview') ...[
                 const SizedBox(height: 20),
                 _QuotaFollowSummary(
                   follows: widget.follows.value,
@@ -907,47 +987,84 @@ class _WidgetBindingEditorState extends State<_WidgetBindingEditor> {
 }
 
 class _EditorHeader extends StatelessWidget {
-  const _EditorHeader({required this.title, required this.onClose});
+  const _EditorHeader({
+    required this.title,
+    required this.sizeLabel,
+    required this.onClose,
+  });
 
   final String title;
+  final String sizeLabel;
   final VoidCallback onClose;
 
   @override
-  Widget build(BuildContext context) => Padding(
-    padding: const EdgeInsets.fromLTRB(18, 10, 12, 12),
-    child: Row(
-      children: [
-        Container(
-          width: 38,
-          height: 38,
-          decoration: BoxDecoration(
-            color: Theme.of(context).colorScheme.secondaryContainer,
-            borderRadius: BorderRadius.circular(13),
+  Widget build(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(18, 10, 12, 12),
+      child: Row(
+        children: [
+          Container(
+            width: 38,
+            height: 38,
+            decoration: BoxDecoration(
+              color: colors.secondaryContainer,
+              borderRadius: BorderRadius.circular(13),
+            ),
+            child: Icon(
+              Icons.widgets_rounded,
+              color: colors.onSecondaryContainer,
+              size: 20,
+            ),
           ),
-          child: Icon(
-            Icons.widgets_rounded,
-            color: Theme.of(context).colorScheme.onSecondaryContainer,
-            size: 20,
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    Flexible(
+                      child: Text(
+                        title,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: Theme.of(context).textTheme.titleMedium,
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 8,
+                        vertical: 2,
+                      ),
+                      decoration: BoxDecoration(
+                        color: colors.secondaryContainer,
+                        borderRadius: BorderRadius.circular(12),
+                      ),
+                      child: Text(
+                        sizeLabel,
+                        style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                          color: colors.onSecondaryContainer,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+                Text('编辑桌面显示', style: Theme.of(context).textTheme.bodySmall),
+              ],
+            ),
           ),
-        ),
-        const SizedBox(width: 12),
-        Expanded(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(title, style: Theme.of(context).textTheme.titleMedium),
-              Text('编辑桌面显示', style: Theme.of(context).textTheme.bodySmall),
-            ],
+          IconButton(
+            tooltip: '关闭编辑',
+            onPressed: onClose,
+            icon: const Icon(Icons.close_rounded),
           ),
-        ),
-        IconButton(
-          tooltip: '关闭编辑',
-          onPressed: onClose,
-          icon: const Icon(Icons.close_rounded),
-        ),
-      ],
-    ),
-  );
+        ],
+      ),
+    );
+  }
 }
 
 class _PreviewPanel extends StatelessWidget {
@@ -955,19 +1072,21 @@ class _PreviewPanel extends StatelessWidget {
     required this.png,
     required this.loading,
     required this.error,
+    required this.height,
     required this.onRetry,
   });
 
   final Uint8List? png;
   final bool loading;
   final String? error;
+  final double height;
   final VoidCallback onRetry;
 
   @override
   Widget build(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
     return Container(
-      height: 190,
+      height: height,
       width: double.infinity,
       padding: const EdgeInsets.all(11),
       decoration: BoxDecoration(
@@ -978,11 +1097,24 @@ class _PreviewPanel extends StatelessWidget {
       child: ClipRRect(
         borderRadius: BorderRadius.circular(12),
         child: png != null
-            ? Image.memory(
-                png!,
-                width: double.infinity,
-                fit: BoxFit.contain,
-                semanticLabel: '桌面卡片真实预览',
+            ? Stack(
+                alignment: Alignment.center,
+                children: [
+                  Opacity(
+                    opacity: loading ? 0.55 : 1,
+                    child: Image.memory(
+                      png!,
+                      width: double.infinity,
+                      fit: BoxFit.contain,
+                      semanticLabel: '桌面卡片真实预览',
+                    ),
+                  ),
+                  if (loading)
+                    const SizedBox.square(
+                      dimension: 24,
+                      child: CircularProgressIndicator(strokeWidth: 2.5),
+                    ),
+                ],
               )
             : loading
             ? const _PreviewStatus(
@@ -1213,7 +1345,7 @@ class _QuotaFollowSummary extends StatelessWidget {
                   Text(
                     '$unresolved 个已关注订阅暂未出现在当前额度列表中，设置仍会保留。',
                     style: Theme.of(context).textTheme.bodySmall
-                        ?.copyWith(color: AppColors.amber),
+                        ?.copyWith(color: MagpieColors.of(context).amber),
                   ),
                 ],
               ],
@@ -1221,6 +1353,109 @@ class _QuotaFollowSummary extends StatelessWidget {
           ),
           TextButton(onPressed: onManage, child: const Text('管理')),
         ],
+      ),
+    );
+  }
+}
+
+class _LiveSyncCard extends StatelessWidget {
+  const _LiveSyncCard({
+    required this.status,
+    required this.busy,
+    required this.hasWidgets,
+    required this.onToggle,
+    required this.onRefreshNow,
+    required this.onOpenBattery,
+  });
+
+  final LiveSyncStatus status;
+  final bool busy;
+  final bool hasWidgets;
+  final ValueChanged<bool> onToggle;
+  final VoidCallback? onRefreshNow;
+  final VoidCallback onOpenBattery;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final palette = MagpieColors.of(context);
+    return Material(
+      color: theme.colorScheme.surface,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(18),
+        side: BorderSide(color: theme.dividerColor),
+      ),
+      clipBehavior: Clip.antiAlias,
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(16, 10, 16, 14),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            SwitchListTile.adaptive(
+              contentPadding: EdgeInsets.zero,
+              title: const Text('后台实时更新桌面卡片'),
+              subtitle: const Text(
+                '开启后使用静音常驻通知保持轻量同步，切回桌面也能实时更新路由、用量、额度与时间戳；息屏自动暂停以省电。',
+              ),
+              value: status.enabled,
+              onChanged: busy ? null : onToggle,
+            ),
+            if (status.enabled && !status.ignoringBatteryOptimizations) ...[
+              const SizedBox(height: 6),
+              Container(
+                padding: const EdgeInsets.fromLTRB(12, 10, 8, 10),
+                decoration: BoxDecoration(
+                  color: palette.amber.withValues(alpha: 0.1),
+                  borderRadius: BorderRadius.circular(12),
+                ),
+                child: Row(
+                  children: [
+                    Icon(
+                      Icons.battery_saver_rounded,
+                      size: 18,
+                      color: palette.amber,
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        '系统省电策略可能会延迟后台刷新，建议设为“无限制”。',
+                        style: theme.textTheme.bodySmall,
+                      ),
+                    ),
+                    TextButton(
+                      onPressed: onOpenBattery,
+                      child: const Text('去设置'),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+            const SizedBox(height: 10),
+            Wrap(
+              spacing: 10,
+              runSpacing: 8,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [
+                OutlinedButton.icon(
+                  onPressed: onRefreshNow,
+                  icon: const Icon(Icons.refresh_rounded, size: 18),
+                  label: const Text('立即刷新全部卡片'),
+                ),
+                if (status.enabled)
+                  Text(
+                    status.running
+                        ? '实时服务运行中'
+                        : hasWidgets
+                        ? '退出应用后自动接管'
+                        : '放置卡片后自动启用',
+                    style: theme.textTheme.bodySmall?.copyWith(
+                      color: status.running ? palette.green : palette.quiet,
+                    ),
+                  ),
+              ],
+            ),
+          ],
+        ),
       ),
     );
   }

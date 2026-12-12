@@ -27,15 +27,17 @@ class WidgetBindingInstrumentedTest : IsolatedWidgetTest() {
 
         val first = records.single { (it as Map<*, *>)["widgetId"] == firstWidget } as Map<*, *>
         assertEquals(firstId, first["id"])
-        assertEquals("routes", first["template"])
+        assertEquals("overview", first["template"])
         assertEquals("today", first["period"])
+        assertEquals("medium", first["sizeTier"])
+        assertEquals(320, first["widthDp"])
         assertFalse(first.containsKey("window"))
         val existing = records.single { (it as Map<*, *>)["widgetId"] == secondWidget } as Map<*, *>
         assertEquals(secondId, existing["id"])
         assertEquals("tokens", existing["template"])
         assertEquals("keep-this", existing["window"])
         val third = records.single { (it as Map<*, *>)["widgetId"] == thirdWidget } as Map<*, *>
-        assertEquals("routes", third["template"])
+        assertEquals("overview", third["template"])
         assertEquals(firstId, third["id"])
 
         rendered.clear()
@@ -89,7 +91,7 @@ class WidgetBindingInstrumentedTest : IsolatedWidgetTest() {
         val binding = (widgets("bindings", null) as List<*>).single() as Map<*, *>
         assertEquals(thirdWidget, binding["widgetId"])
         assertEquals("", binding["id"])
-        assertEquals("routes", binding["template"])
+        assertEquals("overview", binding["template"])
         assertEquals("today", binding["period"])
     }
 
