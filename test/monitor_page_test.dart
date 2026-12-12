@@ -638,7 +638,8 @@ void main() {
         ),
       );
 
-      expect(find.text('agy-cpa'), findsNWidgets(7));
+      expect(find.text('agy-cpa'), findsOneWidget);
+      expect(find.byType(LinearProgressIndicator), findsNWidgets(7));
       expect(find.text('2%'), findsOneWidget);
       expect(find.text('80%'), findsNWidgets(2));
       expect(find.text('70%'), findsNWidgets(4));
