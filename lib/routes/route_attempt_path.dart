@@ -242,63 +242,60 @@ class _RouteAttemptPathState extends State<RouteAttemptPath>
             intent: _intent,
           );
           final wireColors = [for (final spec in specs) spec.color];
-          return SingleChildScrollView(
-            scrollDirection: Axis.horizontal,
-            primary: false,
-            child: SizedBox(
-              width: layout.width,
-              height: layout.height,
-              child: Stack(
-                clipBehavior: Clip.none,
-                children: [
-                  Positioned.fill(
-                    child: CustomPaint(
-                      key: const ValueKey('route-wires'),
-                      painter: _RouteWirePainter(
-                        centers: centers,
-                        connectorY: layout.connectorY,
-                        dividerColor: Theme.of(context).dividerColor,
-                        wireColors: wireColors,
-                        highlightedFrom: math.min(hubIndex, targetIndex),
-                        highlightedTo: math.max(hubIndex, targetIndex),
-                      ),
+          return SizedBox(
+            width: layout.width,
+            height: layout.height,
+            child: Stack(
+              clipBehavior: Clip.hardEdge,
+              children: [
+                Positioned.fill(
+                  child: CustomPaint(
+                    key: const ValueKey('route-wires'),
+                    painter: _RouteWirePainter(
+                      centers: centers,
+                      connectorY: layout.connectorY,
+                      dividerColor: Theme.of(context).dividerColor,
+                      wireColors: wireColors,
+                      highlightedFrom: math.min(hubIndex, targetIndex),
+                      highlightedTo: math.max(hubIndex, targetIndex),
                     ),
                   ),
-                  Positioned(
-                    left: layout.padding,
-                    top: 0,
-                    width: layout.nodeRowWidth,
-                    height: layout.height,
-                    child: Row(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        for (var index = 0; index < specs.length; index++) ...[
-                          SizedBox(
+                ),
+                Positioned(
+                  left: layout.padding,
+                  top: 0,
+                  width: layout.nodeRowWidth,
+                  height: layout.height,
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      for (var index = 0; index < specs.length; index++) ...[
+                        SizedBox(
+                          width: layout.nodeWidth,
+                          height: layout.height,
+                          child: specs[index].build(
+                            context,
+                            duration: duration,
+                            compact: widget.compact,
                             width: layout.nodeWidth,
-                            height: layout.height,
-                            child: specs[index].build(
-                              context,
-                              duration: duration,
-                              compact: widget.compact,
-                            ),
                           ),
-                          if (index != specs.length - 1)
-                            SizedBox(width: layout.gap),
-                        ],
+                        ),
+                        if (index != specs.length - 1)
+                          SizedBox(width: layout.gap),
                       ],
+                    ],
+                  ),
+                ),
+                if (points.length > 1 && _shouldShowBird(current))
+                  Positioned.fill(
+                    child: _buildBird(
+                      points,
+                      color: current.phase == 'dropped'
+                          ? colors.onSurfaceVariant
+                          : _color(context, current, true),
                     ),
                   ),
-                  if (points.length > 1 && _shouldShowBird(current))
-                    Positioned.fill(
-                      child: _buildBird(
-                        points,
-                        color: current.phase == 'dropped'
-                            ? colors.onSurfaceVariant
-                            : _color(context, current, true),
-                      ),
-                    ),
-                ],
-              ),
+              ],
             ),
           );
         },
@@ -539,6 +536,7 @@ class _PathNodeSpec {
     BuildContext context, {
     required Duration duration,
     required bool compact,
+    required double width,
   }) => _PathNode(
     key: key,
     label: label,
@@ -551,6 +549,7 @@ class _PathNodeSpec {
     note: note,
     metrics: metrics,
     compact: compact,
+    width: width,
   );
 }
 
@@ -563,6 +562,7 @@ class _PathNode extends StatelessWidget {
     required this.color,
     required this.duration,
     required this.compact,
+    required this.width,
     this.model,
     this.status,
     this.note,
@@ -576,12 +576,13 @@ class _PathNode extends StatelessWidget {
   final Color color;
   final Duration duration;
   final bool compact;
+  final double width;
 
   @override
   Widget build(BuildContext context) {
     final text = Theme.of(context).textTheme;
-    final maxWidth = compact ? 112.0 : 148.0;
-    final iconSize = compact ? 28.0 : 34.0;
+    final maxWidth = width;
+    final iconSize = math.min(compact ? 28.0 : 34.0, width * 0.42);
     return Padding(
       padding: EdgeInsets.only(top: compact ? 6 : 8),
       child: Column(
@@ -597,7 +598,11 @@ class _PathNode extends StatelessWidget {
                 color: color.withAlpha(24),
                 border: Border.all(color: color.withAlpha(110)),
               ),
-              child: Icon(icon, size: compact ? 15 : 17, color: color),
+              child: Icon(
+                icon,
+                size: math.min(compact ? 15.0 : 17.0, iconSize * 0.5),
+                color: color,
+              ),
             ),
           ),
           SizedBox(height: compact ? 4 : 6),
@@ -699,33 +704,37 @@ class _PathLayout {
     required int nodeCount,
     required bool compact,
   }) {
-    final nodeWidth = compact ? 112.0 : 148.0;
-    final minGap = compact ? 14.0 : 28.0;
-    final padding = compact ? 6.0 : 12.0;
-    final height = compact ? 142.0 : 184.0;
+    final outerPadding = compact ? 4.0 : 6.0;
+    final maxNodeWidth = compact ? 112.0 : 136.0;
+    final desiredGap = compact ? 10.0 : 16.0;
+    final height = compact ? 142.0 : 196.0;
     final viewport = constraints.maxWidth.isFinite && constraints.maxWidth > 0
         ? constraints.maxWidth
         : 320.0;
-    final minWidth =
-        padding * 2 +
-        nodeCount * nodeWidth +
-        math.max(0, nodeCount - 1) * minGap;
-    final width = math.max(viewport, minWidth);
+    final availableWidth = math.max(0.0, viewport - outerPadding * 2);
     final gap = nodeCount < 2
         ? 0.0
-        : math.max(
-            minGap,
-            (width - padding * 2 - nodeCount * nodeWidth) / (nodeCount - 1),
+        : math.min(desiredGap, availableWidth / (nodeCount * 2));
+    final nodeWidth = nodeCount == 0
+        ? 0.0
+        : math.min(
+            maxNodeWidth,
+            math.max(
+              0.0,
+              (availableWidth - math.max(0, nodeCount - 1) * gap) / nodeCount,
+            ),
           );
     final nodeRowWidth =
         nodeCount * nodeWidth + math.max(0, nodeCount - 1) * gap;
+    final padding =
+        outerPadding + math.max(0.0, (availableWidth - nodeRowWidth) / 2);
     final connectorY = compact ? 20.0 : 25.0;
     final centers = [
       for (var index = 0; index < nodeCount; index++)
         Offset(padding + nodeWidth / 2 + index * (nodeWidth + gap), connectorY),
     ];
     return _PathLayout(
-      width: width,
+      width: viewport,
       height: height,
       padding: padding,
       nodeWidth: nodeWidth,
