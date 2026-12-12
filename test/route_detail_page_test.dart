@@ -120,27 +120,35 @@ void main() {
     expect(tester.binding.transientCallbackCount, 0);
   });
 
-  testWidgets('keeps the horizontal path inside a narrow viewport', (
-    tester,
-  ) async {
-    final route = _twoAttempts();
-    await tester.pumpWidget(
-      MaterialApp(
-        home: SizedBox(
-          width: 260,
-          child: RouteDetailPage(
-            routeId: route.id,
-            state: _stateWith(route),
-            ledgerRows: const [],
+  testWidgets(
+    'fits the route path in a narrow viewport without horizontal scrolling',
+    (tester) async {
+      final route = _twoAttempts();
+      await tester.pumpWidget(
+        MaterialApp(
+          home: SizedBox(
+            width: 260,
+            child: RouteDetailPage(
+              routeId: route.id,
+              state: _stateWith(route),
+              ledgerRows: const [],
+            ),
           ),
         ),
-      ),
-    );
-    await tester.pump();
+      );
+      await tester.pump();
 
-    expect(tester.takeException(), isNull);
-    expect(find.byType(SingleChildScrollView), findsWidgets);
-  });
+      expect(tester.takeException(), isNull);
+      expect(
+        find.byWidgetPredicate(
+          (widget) =>
+              widget is Scrollable &&
+              widget.axisDirection == AxisDirection.right,
+        ),
+        findsNothing,
+      );
+    },
+  );
 
   testWidgets('moves one bird on a phase change, not on a heartbeat', (
     tester,
