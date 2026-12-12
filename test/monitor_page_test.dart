@@ -54,10 +54,7 @@ void main() {
       );
       final keyLikeLabel = ['sk', List.filled(32, 'x').join()].join('-');
       expect(
-        QuotaWindow.fromJson({
-          'name': '5 hours',
-          'pool': keyLikeLabel,
-        }).pool,
+        QuotaWindow.fromJson({'name': '5 hours', 'pool': keyLikeLabel}).pool,
         isNull,
       );
       final serializedWindow = jsonEncode(cached.toJson());
@@ -306,7 +303,15 @@ void main() {
       ),
     );
 
-    expect(find.byIcon(Icons.hub_outlined), findsOneWidget);
+    final path = find.byType(RouteAttemptPath);
+    expect(
+      find.descendant(of: path, matching: find.text('Magpie')),
+      findsOneWidget,
+    );
+    expect(
+      find.descendant(of: path, matching: find.byType(Image)),
+      findsOneWidget,
+    );
     expect(find.text('Claude Code'), findsOneWidget);
     expect(find.text('openai'), findsOneWidget);
     expect(find.text('已回退'), findsOneWidget);
@@ -411,6 +416,194 @@ void main() {
     },
   );
 
+  testWidgets('home keeps a short request visible until the reply lands', (
+    tester,
+  ) async {
+    var state = RouteMonitorState.empty();
+    Future<void> update(String phase) async {
+      state = state.applyMessage(
+        RouteChanged(
+          cursor: phase,
+          kind: phase == 'done' ? 'request_finished' : 'attempt_started',
+          active: phase == 'done' ? 0 : 1,
+          route: _route(
+            id: 'live',
+            agent: 'ZCode',
+            provider: 'codex',
+            model: 'gpt',
+            phase: phase,
+            attempt: 1,
+          ),
+        ),
+        observedAt: now,
+      );
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: MonitorPage(
+              instance: instance,
+              routeState: state,
+              summary: null,
+              quotas: const [],
+              quotaObservedAt: null,
+              isSynchronizing: false,
+              isStale: false,
+              lastUpdatedAt: now,
+              onRefresh: () async {},
+              onRouteSelected: (_) {},
+              onAddGateway: () {},
+            ),
+          ),
+        ),
+      );
+    }
+
+    await update('attempt');
+    await tester.pump(const Duration(milliseconds: 80));
+    await update('done');
+    expect(state.activeCount, 0);
+    await tester.pump(const Duration(milliseconds: 1800));
+    expect(find.byKey(const ValueKey('route-bird')), findsOneWidget);
+    expect(find.text('最近请求'), findsNothing);
+    await tester.pumpAndSettle();
+    expect(find.byType(RouteAttemptPath), findsNothing);
+    expect(find.text('最近请求'), findsOneWidget);
+    expect(find.text('现在空闲'), findsOneWidget);
+  });
+
+  testWidgets(
+    'Agy model-only readings collapse to two families in both views',
+    (tester) async {
+      final quota = quotasFromJson({
+        'data': [
+          {
+            'provider': 'plugin:agy-cpa',
+            'name': 'Agy',
+            'user': 'seat',
+            'windows': [
+              {'name': 'Gemini 3.8 Flash (High)', 'remaining': 81},
+              {'name': 'gemini-2.5-flash-lite', 'remaining': 26},
+              {
+                'name': 'Gemini 3.8 Flash (Low)',
+                'remaining': 75,
+                'pool': 'Gemini 3.8 Flash',
+              },
+              {'name': 'Claude Opus 4.6 (Thinking)', 'remaining': 43},
+              {'name': 'claude-sonnet-4-6', 'remaining': 56},
+              {'name': 'GPT-OSS 120B (Medium)', 'remaining': 12},
+              {'name': 'gpt-5-codex', 'remaining': 40},
+            ],
+          },
+        ],
+      }).single;
+      for (final expanded in [false, true]) {
+        await tester.pumpWidget(
+          MaterialApp(
+            home: Scaffold(
+              body: QuotaReadings(
+                quotas: [ProviderQuota.fromJson(quota.toJson())],
+                observedAt: null,
+                isStale: false,
+                expanded: expanded,
+              ),
+            ),
+          ),
+        );
+        expect(find.byType(LinearProgressIndicator), findsNWidgets(2));
+        expect(find.textContaining('Gemini'), findsOneWidget);
+        expect(find.textContaining('Claude & GPT'), findsOneWidget);
+        expect(find.text('26%'), findsOneWidget);
+        expect(find.text('12%'), findsOneWidget);
+        for (final window in quota.windows) {
+          expect(find.textContaining(window.name), findsNothing);
+        }
+      }
+    },
+  );
+
+  testWidgets(
+    'Agy keeps periods distinct when model names include the duration',
+    (tester) async {
+      final quotas = quotasFromJson([
+        {
+          'provider': 'plugin:agy-cli',
+          'name': 'Agy',
+          'windows': [
+            {'name': 'Gemini 3 Flash · 5 hours', 'remaining': 20},
+            {'name': 'Gemini 3 Pro · 5 hours', 'remaining': 70},
+            {'name': 'Gemini 3 Flash · 7 days', 'remaining': 13},
+            {'name': 'Gemini 3 Pro · 7 days', 'remaining': 55},
+            {'name': 'Claude Opus 5.5 · 5 小时', 'remaining': 2},
+            {'name': 'Claude/GPT · 5 小时', 'remaining': 61},
+          ],
+        },
+      ]);
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: QuotaReadings(
+              quotas: quotas,
+              observedAt: null,
+              isStale: false,
+            ),
+          ),
+        ),
+      );
+      expect(find.byType(LinearProgressIndicator), findsNWidgets(3));
+      expect(find.text('20%'), findsOneWidget);
+      expect(find.text('13%'), findsOneWidget);
+      expect(find.text('61%'), findsOneWidget);
+      expect(find.textContaining('Flash'), findsNothing);
+    },
+  );
+
+  testWidgets('Agy uses pool readings even if the API omits pool on models', (
+    tester,
+  ) async {
+    final quotas = quotasFromJson([
+      {
+        'provider': 'antigravity',
+        'windows': [
+          {'name': 'Gemini 3 Pro', 'remaining': 1},
+          {'name': 'Gemini · 5 hours', 'remaining': 76},
+          {'name': 'Gemini · 7 days', 'pool': 'Gemini', 'remaining': 34},
+          {'name': 'Claude Sonnet 4.6', 'remaining': 2},
+          {'name': 'GPT-OSS 120B', 'remaining': 3},
+          {
+            'name': 'Claude & GPT · 5 hours',
+            'pool': 'Claude & GPT',
+            'remaining': 52,
+          },
+          {'name': 'Credits', 'remaining': 17},
+        ],
+      },
+      {
+        'provider': 'other',
+        'windows': [
+          {'name': 'Gemini 3 Pro', 'remaining': 91},
+          {'name': 'Gemini 3 Flash', 'remaining': 92},
+        ],
+      },
+    ]);
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: ListView(
+            children: [
+              QuotaReadings(quotas: quotas, observedAt: null, isStale: false),
+            ],
+          ),
+        ),
+      ),
+    );
+    expect(find.byType(LinearProgressIndicator), findsNWidgets(6));
+    for (final n in [76, 34, 52, 17, 91, 92]) {
+      expect(find.text('$n%'), findsOneWidget);
+    }
+    expect(find.textContaining('Gemini 3 Pro'), findsOneWidget);
+    expect(find.textContaining('Gemini 3 Flash'), findsOneWidget);
+  });
+
   testWidgets(
     'shows each shared pool window and one strictest model fallback per account',
     (tester) async {
@@ -449,7 +642,8 @@ void main() {
       expect(find.text('2%'), findsOneWidget);
       expect(find.text('80%'), findsNWidgets(2));
       expect(find.text('70%'), findsNWidgets(4));
-      expect(find.textContaining('Gemini model 01'), findsOneWidget);
+      expect(find.textContaining('Gemini model 01'), findsNothing);
+      expect(find.textContaining('Gemini · 账号已隐藏'), findsOneWidget);
       expect(find.textContaining('Gemini model 18'), findsNothing);
       expect(find.textContaining('账号已隐藏'), findsNWidgets(7));
       expect(find.textContaining('first@example.invalid'), findsNothing);
@@ -499,7 +693,8 @@ void main() {
       expect(find.text('5 hours'), findsNWidgets(3));
       expect(find.text('7 days'), findsNWidgets(3));
       expect(find.text('Gemini model 18'), findsNothing);
-      expect(find.text('Gemini model 02'), findsOneWidget);
+      expect(find.text('Gemini model 02'), findsNothing);
+      expect(find.text('模型最低余量'), findsOneWidget);
       expect(find.text('4%'), findsNothing);
       expect(find.text('80%'), findsNWidgets(3));
       expect(find.text('70%'), findsNWidgets(4));
@@ -561,7 +756,8 @@ void main() {
       );
 
       expect(find.text('Gemini model Alpha'), findsNothing);
-      expect(find.text('Gemini model Beta'), findsOneWidget);
+      expect(find.text('Gemini model Beta'), findsNothing);
+      expect(find.text('5 小时'), findsOneWidget);
       expect(find.text('Gemini · 7 days'), findsNothing);
       expect(find.text('12%'), findsOneWidget);
       expect(find.text('65%'), findsOneWidget);

@@ -78,6 +78,9 @@ class MagpieWidgetProvider : AppWidgetProvider() {
             val at = when(kind) { "tokens" -> reading?.str("at"); "quota" -> s.str("quotaObservedAt"); else -> routeTime }
             val observed = runCatching { Instant.parse(at) }.getOrNull()
             val stale = observed != null && Duration.between(observed, now).toMinutes() >= 15
+            val activeRoute = kind == "routes" && account != null && activeCount > 0 &&
+                observed != null && !stale && route?.str("phase") !in listOf("done", "dropped")
+            val showStations = activeRoute && height >= 118 * context.resources.configuration.fontScale
             val value = if (account == null) "请选择网关" else when(kind) {
                 "browser" -> "远端未提供"
                 "routes" -> route?.str("provider") ?: when {
@@ -92,9 +95,15 @@ class MagpieWidgetProvider : AppWidgetProvider() {
             val detail = when(kind) {
                 "browser" -> "打开连接诊断"
                 "routes" -> listOfNotNull(
-                    route?.str("agent"),
+                    if (activeRoute) null else route?.str("agent"),
                     route?.str("model"),
-                    if (route?.optBoolean("fallback") == true) "已回退" else route?.str("phase"),
+                    if (route?.optBoolean("fallback") == true) "已回退" else when (route?.str("phase")) {
+                        "started" -> "等待路由"
+                        "attempt" -> "请求中"
+                        "responding" -> "响应中"
+                        "attempt_done" -> "尝试结束"
+                        else -> null
+                    },
                     if (activeCount > 1) "还有 " + (activeCount - 1) + " 个请求" else null,
                 ).joinToString(" · ")
                 "tokens" -> listOfNotNull(
@@ -119,13 +128,15 @@ class MagpieWidgetProvider : AppWidgetProvider() {
                     today?.takeUnless { it.isNull("tokens") }?.let { "今日 Token ${NumberFormat.getIntegerInstance().format(it.getLong("tokens"))}" },
                 ).joinToString(" · ")
             }
-            view.setTextViewText(R.id.widget_title, listOfNotNull(account?.str("name"), templates[kind]).joinToString("  /  "))
+            val title = if (activeRoute && !showStations) {
+                listOfNotNull(route?.str("agent"), route?.str("provider")).joinToString(" → ").ifEmpty { value }
+            } else listOfNotNull(account?.str("name"), templates[kind]).joinToString("  /  ")
+            view.setTextViewText(R.id.widget_title, title)
             view.setTextViewText(R.id.widget_value, value)
             view.setTextViewText(R.id.widget_detail, if(account != null) detail else "打开 Magpie 选择网关")
             view.setTextViewText(R.id.widget_time, if (observed == null) "尚无快照" else (if(stale) "上次读数  " else "更新于  ") + stamp.format(observed))
             view.setViewVisibility(R.id.widget_detail, if (height >= 85 && !followedQuotaMode) View.VISIBLE else View.GONE)
-            val showElapsed = account != null && kind == "routes" && activeCount > 0 &&
-                routeStartedAt != null && height >= 85 && !followedQuotaMode
+            val showElapsed = activeRoute && routeStartedAt != null && height >= 85
             view.setViewVisibility(R.id.widget_elapsed, if (showElapsed) View.VISIBLE else View.GONE)
             if (showElapsed) {
                 val elapsed = Duration.between(routeStartedAt, now).toMillis().coerceAtLeast(0)
@@ -137,8 +148,22 @@ class MagpieWidgetProvider : AppWidgetProvider() {
                 )
             }
             // Launchers may reapply these actions to a view previously used by a different template.
-            view.setViewVisibility(R.id.widget_value, if (followedQuotaMode) View.GONE else View.VISIBLE)
-            view.setViewVisibility(R.id.widget_time, if (!followedQuotaMode || height >= 95) View.VISIBLE else View.GONE)
+            val fly = activeRoute && !preview && android.animation.ValueAnimator.areAnimatorsEnabled()
+            val density = context.resources.displayMetrics.density
+            val side = (14 * density).toInt()
+            val inset = if (activeRoute && height < 150) (6 * density).toInt() else side
+            view.setViewPadding(R.id.widget_root, side, inset, side, inset)
+            view.setViewVisibility(R.id.widget_route_stage, if (activeRoute) View.VISIBLE else View.GONE)
+            view.setViewVisibility(R.id.widget_flight, if (fly) View.VISIBLE else View.GONE)
+            view.setViewVisibility(R.id.widget_flight_still, if (activeRoute && !fly) View.VISIBLE else View.GONE)
+            view.setViewVisibility(R.id.widget_route_labels, if (showStations) View.VISIBLE else View.GONE)
+            view.setTextViewText(R.id.widget_route_agent, route?.str("agent") ?: "Agent")
+            view.setTextViewText(R.id.widget_route_provider, route?.str("provider") ?: "等待上游")
+            view.setTextViewText(R.id.widget_route_time, observed?.let { "更新于 " + stamp.format(it).takeLast(5) })
+            view.setViewVisibility(R.id.widget_route_time, if (showStations) View.VISIBLE else View.GONE)
+            view.setInt(R.id.widget_detail, "setMaxLines", if (activeRoute) 1 else 2)
+            view.setViewVisibility(R.id.widget_value, if (followedQuotaMode || activeRoute) View.GONE else View.VISIBLE)
+            view.setViewVisibility(R.id.widget_time, if (!activeRoute && (!followedQuotaMode || height >= 95)) View.VISIBLE else View.GONE)
             if (followedQuotaMode) {
                 view.setViewVisibility(R.id.widget_detail, View.GONE)
                 view.setViewVisibility(R.id.widget_elapsed, View.GONE)

@@ -1,0 +1,35 @@
+<animated-vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt" android:drawable="@drawable/widget_route_path">
+    <target android:name="flight">
+        <aapt:attr name="android:animation">
+            <set android:ordering="together">
+                <objectAnimator android:propertyXName="translateX" android:propertyYName="translateY"
+                    android:pathData="M72,30 C98,30 116,25 150,25 C184,25 202,30 228,30" android:duration="1400"
+                    android:repeatMode="reverse" android:repeatCount="infinite"
+                    android:interpolator="@android:anim/accelerate_decelerate_interpolator" />
+                <objectAnimator android:duration="2800" android:repeatCount="infinite"
+                    android:interpolator="@android:anim/linear_interpolator">
+                    <propertyValuesHolder android:propertyName="scaleX" android:valueType="floatType">
+                        <keyframe android:fraction="0" android:value="1.0" />
+                        <keyframe android:fraction="0.499" android:value="1.0" />
+                        <keyframe android:fraction="0.5" android:value="-1.0" />
+                        <keyframe android:fraction="0.999" android:value="-1.0" />
+                        <keyframe android:fraction="1" android:value="1.0" />
+                    </propertyValuesHolder>
+                </objectAnimator>
+            </set>
+        </aapt:attr>
+    </target>
+    <target android:name="far">
+        <aapt:attr name="android:animation">
+            <objectAnimator android:propertyName="scaleY" android:valueFrom="1.0" android:valueTo="-0.62"
+                android:duration="210" android:repeatMode="reverse" android:repeatCount="infinite" />
+        </aapt:attr>
+    </target>
+    <target android:name="near">
+        <aapt:attr name="android:animation">
+            <objectAnimator android:propertyName="scaleY" android:valueFrom="1.0" android:valueTo="-0.62"
+                android:startOffset="30" android:duration="210" android:repeatMode="reverse" android:repeatCount="infinite" />
+        </aapt:attr>
+    </target>
+</animated-vector>
