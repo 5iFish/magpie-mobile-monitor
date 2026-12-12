@@ -1,9 +1,12 @@
 import 'package:material_ui/material_ui.dart';
 
+import '../app_copy.dart';
 import '../app_theme.dart';
 import '../connections/remote_instance.dart';
+import 'agent_visuals.dart';
 import 'route_attempt_path.dart';
-import '../routes/route_monitor_state.dart';
+import 'route_monitor_state.dart';
+import '../usage/token_format.dart';
 import '../usage/usage_models.dart';
 
 class RouteListPage extends StatefulWidget {
@@ -14,6 +17,7 @@ class RouteListPage extends StatefulWidget {
     required this.ledgerRows,
     required this.onRouteSelected,
     required this.onRefresh,
+    this.onAddGateway,
   });
 
   final RemoteInstance? instance;
@@ -21,16 +25,96 @@ class RouteListPage extends StatefulWidget {
   final List<UsageLedgerRow> ledgerRows;
   final ValueChanged<String> onRouteSelected;
   final Future<void> Function() onRefresh;
+  final VoidCallback? onAddGateway;
 
   @override
   State<RouteListPage> createState() => _RouteListPageState();
 }
 
 class _RouteListPageState extends State<RouteListPage> {
-  String _agent = '全部 Agent';
-  String _provider = '全部 Provider';
-  String _model = '全部模型';
-  String _result = '全部结果';
+  static const _allAgents = '全部 Agent';
+  static const _allProviders = '全部 Provider';
+  static const _allModels = '全部模型';
+  static const _allResults = '全部结果';
+
+  String _agent = _allAgents;
+  String _provider = _allProviders;
+  String _model = _allModels;
+  String _result = _allResults;
+
+  bool get _hasActiveFilters =>
+      _agent != _allAgents ||
+      _provider != _allProviders ||
+      _model != _allModels ||
+      _result != _allResults;
+
+  void _resetFilters() {
+    setState(() {
+      _agent = _allAgents;
+      _provider = _allProviders;
+      _model = _allModels;
+      _result = _allResults;
+    });
+  }
+
+  Future<void> _pickFilter({
+    required String title,
+    required String current,
+    required List<String> options,
+    required ValueChanged<String> onSelected,
+  }) async {
+    final chosen = await showModalBottomSheet<String>(
+      context: context,
+      showDragHandle: true,
+      builder: (sheetContext) {
+        final palette = MagpieColors.of(sheetContext);
+        return SafeArea(
+          child: ConstrainedBox(
+            constraints: BoxConstraints(
+              maxHeight: MediaQuery.sizeOf(sheetContext).height * 0.6,
+            ),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(20, 0, 20, 8),
+                  child: Text(
+                    title,
+                    style: Theme.of(sheetContext).textTheme.titleMedium,
+                  ),
+                ),
+                Flexible(
+                  child: ListView(
+                    shrinkWrap: true,
+                    padding: const EdgeInsets.fromLTRB(12, 0, 12, 16),
+                    children: [
+                      for (final option in options)
+                        ListTile(
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(12),
+                          ),
+                          title: Text(
+                            option,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                          trailing: option == current
+                              ? Icon(Icons.check_rounded, color: palette.violet)
+                              : null,
+                          onTap: () => Navigator.pop(sheetContext, option),
+                        ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          ),
+        );
+      },
+    );
+    if (chosen != null && mounted) onSelected(chosen);
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -56,16 +140,16 @@ class _RouteListPageState extends State<RouteListPage> {
             .toSet()
             .toList()
           ..sort();
-    if (!agents.contains(_agent)) _agent = '全部 Agent';
-    if (!providers.contains(_provider)) _provider = '全部 Provider';
-    if (!models.contains(_model)) _model = '全部模型';
+    if (!agents.contains(_agent)) _agent = _allAgents;
+    if (!providers.contains(_provider)) _provider = _allProviders;
+    if (!models.contains(_model)) _model = _allModels;
     final filtered = routes.where((route) {
       final current = route.current;
-      if (_agent != '全部 Agent' && current.agent != _agent) return false;
-      if (_provider != '全部 Provider' && current.provider != _provider) {
+      if (_agent != _allAgents && current.agent != _agent) return false;
+      if (_provider != _allProviders && current.provider != _provider) {
         return false;
       }
-      if (_model != '全部模型' && current.model != _model) return false;
+      if (_model != _allModels && current.model != _model) return false;
       if (_result == '处理中' &&
           !widget.state.activeRoutes.containsKey(current.id)) {
         return false;
@@ -79,59 +163,151 @@ class _RouteListPageState extends State<RouteListPage> {
       }
       return true;
     }).toList();
+
     return RefreshIndicator.adaptive(
       onRefresh: widget.onRefresh,
-      child: ListView(
+      child: CustomScrollView(
         physics: const AlwaysScrollableScrollPhysics(),
-        padding: const EdgeInsets.fromLTRB(20, 18, 20, 32),
-        children: [
-          Text('路由活动', style: Theme.of(context).textTheme.titleLarge),
-          const SizedBox(height: 8),
-          Text(
-            widget.instance == null
-                ? '连接网关后显示实时路由'
-                : '${widget.state.activeCount} 个请求处理中 · ${routes.length} 条本地观察',
-            style: Theme.of(context).textTheme.bodySmall,
-          ),
-          const SizedBox(height: 18),
-          _FilterRow(
-            label: 'Agent',
-            value: _agent,
-            values: ['全部 Agent', ...agents],
-            onChanged: (value) => setState(() => _agent = value),
-          ),
-          _FilterRow(
-            label: 'Provider',
-            value: _provider,
-            values: ['全部 Provider', ...providers],
-            onChanged: (value) => setState(() => _provider = value),
-          ),
-          _FilterRow(
-            label: '模型',
-            value: _model,
-            values: ['全部模型', ...models],
-            onChanged: (value) => setState(() => _model = value),
-          ),
-          _FilterRow(
-            label: '结果',
-            value: _result,
-            values: const ['全部结果', '处理中', '完成', '失败'],
-            onChanged: (value) => setState(() => _result = value),
-          ),
-          const SizedBox(height: 14),
-          if (filtered.isEmpty)
-            const Padding(
-              padding: EdgeInsets.symmetric(vertical: 34),
-              child: Center(child: Text('当前没有符合条件的路由')),
-            )
-          else
-            for (final route in filtered)
-              _RouteRow(
-                route: route,
-                active: widget.state.activeRoutes.containsKey(route.current.id),
-                ledgerRows: widget.ledgerRows,
-                onTap: () => widget.onRouteSelected(route.current.id),
+        slivers: [
+          SliverPadding(
+            padding: const EdgeInsets.fromLTRB(20, 18, 20, 12),
+            sliver: SliverToBoxAdapter(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text('路由活动', style: Theme.of(context).textTheme.titleLarge),
+                  const SizedBox(height: 6),
+                  Text(
+                    widget.instance == null
+                        ? '连接网关后显示实时路由'
+                        : '${widget.state.activeCount} 个请求处理中 · ${routes.length} 条本地观察',
+                    style: Theme.of(context).textTheme.bodySmall,
+                  ),
+                ],
               ),
+            ),
+          ),
+          if (widget.instance == null)
+            SliverPadding(
+              padding: const EdgeInsets.fromLTRB(20, 16, 20, 32),
+              sliver: SliverToBoxAdapter(
+                child: _NoGatewayCard(
+                  message: '添加远端 Magpie 网关后，可在这里按状态、Agent、供应商与模型实时查看路由记录。',
+                  onAddGateway: widget.onAddGateway,
+                ),
+              ),
+            )
+          else ...[
+            SliverToBoxAdapter(
+              child: SingleChildScrollView(
+                scrollDirection: Axis.horizontal,
+                padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 4),
+                child: Row(
+                  children: [
+                    for (final status in const ['全部结果', '处理中', '完成', '失败']) ...[
+                      ChoiceChip(
+                        label: Text(status == '全部结果' ? '全部' : status),
+                        selected: _result == status,
+                        visualDensity: VisualDensity.compact,
+                        onSelected: (_) => setState(() => _result = status),
+                      ),
+                      const SizedBox(width: 8),
+                    ],
+                    if (agents.isNotEmpty) ...[
+                      _DropdownFilterChip(
+                        label: _agent == _allAgents ? 'Agent' : _agent,
+                        active: _agent != _allAgents,
+                        onTap: () => _pickFilter(
+                          title: '按 Agent 筛选',
+                          current: _agent,
+                          options: [_allAgents, ...agents],
+                          onSelected: (value) => setState(() => _agent = value),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                    ],
+                    if (providers.isNotEmpty) ...[
+                      _DropdownFilterChip(
+                        label:
+                            _provider == _allProviders ? 'Provider' : _provider,
+                        active: _provider != _allProviders,
+                        onTap: () => _pickFilter(
+                          title: '按 Provider 筛选',
+                          current: _provider,
+                          options: [_allProviders, ...providers],
+                          onSelected: (value) =>
+                              setState(() => _provider = value),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                    ],
+                    if (models.isNotEmpty) ...[
+                      _DropdownFilterChip(
+                        label: _model == _allModels ? '模型' : _model,
+                        active: _model != _allModels,
+                        onTap: () => _pickFilter(
+                          title: '按模型筛选',
+                          current: _model,
+                          options: [_allModels, ...models],
+                          onSelected: (value) => setState(() => _model = value),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                    ],
+                    if (_hasActiveFilters)
+                      ActionChip(
+                        avatar: const Icon(Icons.close_rounded, size: 16),
+                        label: const Text('重置'),
+                        visualDensity: VisualDensity.compact,
+                        onPressed: _resetFilters,
+                      ),
+                  ],
+                ),
+              ),
+            ),
+            const SliverToBoxAdapter(child: SizedBox(height: 8)),
+            if (filtered.isEmpty)
+              SliverPadding(
+                padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 34),
+                sliver: SliverToBoxAdapter(
+                  child: Center(
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Text(
+                          '当前没有符合条件的路由',
+                          style: Theme.of(context).textTheme.bodyMedium,
+                        ),
+                        if (_hasActiveFilters) ...[
+                          const SizedBox(height: 8),
+                          TextButton(
+                            onPressed: _resetFilters,
+                            child: const Text('清除筛选条件'),
+                          ),
+                        ],
+                      ],
+                    ),
+                  ),
+                ),
+              )
+            else
+              SliverPadding(
+                padding: const EdgeInsets.fromLTRB(20, 0, 20, 32),
+                sliver: SliverList.builder(
+                  itemCount: filtered.length,
+                  itemBuilder: (context, index) {
+                    final route = filtered[index];
+                    return _RouteRow(
+                      route: route,
+                      active: widget.state.activeRoutes
+                          .containsKey(route.current.id),
+                      ledgerRows: widget.ledgerRows,
+                      onTap: () => widget.onRouteSelected(route.current.id),
+                    );
+                  },
+                ),
+              ),
+          ],
         ],
       ),
     );
@@ -145,57 +321,71 @@ class _RouteListPageState extends State<RouteListPage> {
   }
 }
 
-class _FilterRow extends StatelessWidget {
-  const _FilterRow({
+class _DropdownFilterChip extends StatelessWidget {
+  const _DropdownFilterChip({
     required this.label,
-    required this.value,
-    required this.values,
-    required this.onChanged,
+    required this.active,
+    required this.onTap,
   });
 
   final String label;
-  final String value;
-  final List<String> values;
-  final ValueChanged<String> onChanged;
+  final bool active;
+  final VoidCallback onTap;
 
   @override
-  Widget build(BuildContext context) => Padding(
-    padding: const EdgeInsets.symmetric(vertical: 3),
-    child: Row(
-      children: [
-        SizedBox(
-          width: 62,
-          child: Text(label, style: Theme.of(context).textTheme.bodySmall),
-        ),
-        Expanded(
-          child: DropdownButtonFormField<String>(
-            key: ValueKey(value),
-            initialValue: value,
-            isExpanded: true,
-            decoration: const InputDecoration(
-              isDense: true,
-              contentPadding: EdgeInsets.symmetric(horizontal: 12, vertical: 9),
+  Widget build(BuildContext context) {
+    final palette = MagpieColors.of(context);
+    return InputChip(
+      label: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 140),
+        child: Text(label, maxLines: 1, overflow: TextOverflow.ellipsis),
+      ),
+      selected: active,
+      showCheckmark: false,
+      deleteIcon: Icon(
+        Icons.keyboard_arrow_down_rounded,
+        size: 18,
+        color: active ? palette.violet : palette.secondary,
+      ),
+      onDeleted: onTap,
+      onPressed: onTap,
+      visualDensity: VisualDensity.compact,
+    );
+  }
+}
+
+class _NoGatewayCard extends StatelessWidget {
+  const _NoGatewayCard({required this.message, this.onAddGateway});
+
+  final String message;
+  final VoidCallback? onAddGateway;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return Container(
+      padding: const EdgeInsets.all(20),
+      decoration: BoxDecoration(
+        color: theme.colorScheme.surface,
+        borderRadius: BorderRadius.circular(18),
+        border: Border.all(color: theme.dividerColor),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(message, style: theme.textTheme.bodySmall),
+          if (onAddGateway != null) ...[
+            const SizedBox(height: 14),
+            FilledButton.icon(
+              onPressed: onAddGateway,
+              icon: const Icon(Icons.add_rounded),
+              label: const Text(AppCopy.addGateway),
             ),
-            items: values
-                .map(
-                  (item) => DropdownMenuItem(
-                    value: item,
-                    child: Text(
-                      item,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                    ),
-                  ),
-                )
-                .toList(),
-            onChanged: (value) {
-              if (value != null) onChanged(value);
-            },
-          ),
-        ),
-      ],
-    ),
-  );
+          ],
+        ],
+      ),
+    );
+  }
 }
 
 class _RouteRow extends StatelessWidget {
@@ -213,6 +403,8 @@ class _RouteRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final palette = MagpieColors.of(context);
     final current = route.current;
     final attempts = route.attempts;
     final tokens = ledgerRows
@@ -224,97 +416,106 @@ class _RouteRow extends StatelessWidget {
         )
         .fold<int>(0, (sum, row) => sum + row.attributableTokens);
     final color = route.failed
-        ? AppColors.red
+        ? palette.red
         : route.interrupted
-        ? AppColors.quiet
+        ? palette.quiet
         : active
-        ? AppColors.violet
-        : AppColors.green;
-    return InkWell(
-      onTap: onTap,
-      borderRadius: BorderRadius.circular(12),
-      child: Padding(
-        padding: const EdgeInsets.symmetric(vertical: 13, horizontal: 2),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
+        ? palette.violet
+        : palette.green;
+    final meta = [
+      if (current.time != null) formatShortTimestamp(current.time!),
+      if (current.status != null) 'HTTP ${current.status}',
+      if (current.ttftMilliseconds != null)
+        '首段 ${(current.ttftMilliseconds! / 1000).toStringAsFixed(1)} 秒',
+      if (tokens > 0) '${formatTokens(tokens)} Token',
+    ];
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 10),
+      child: Material(
+        color: theme.colorScheme.surface,
+        borderRadius: BorderRadius.circular(16),
+        child: InkWell(
+          onTap: onTap,
+          borderRadius: BorderRadius.circular(16),
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(14, 12, 12, 12),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Container(
-                  width: 8,
-                  height: 8,
-                  decoration: BoxDecoration(
-                    shape: BoxShape.circle,
-                    border: Border.all(color: color, width: 1.5),
+                Row(
+                  children: [
+                    AgentBadgeIcon(agent: current.agent, size: 20),
+                    const SizedBox(width: 9),
+                    Expanded(
+                      child: Text(
+                        current.agent.isEmpty ? '未知 Agent' : current.agent,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: theme.textTheme.titleMedium,
+                      ),
+                    ),
+                    Text(
+                      active
+                          ? '处理中'
+                          : route.failed
+                          ? '失败'
+                          : route.interrupted
+                          ? '跟踪中断'
+                          : '完成',
+                      style: theme.textTheme.bodySmall?.copyWith(
+                        color: color,
+                        fontWeight: FontWeight.w500,
+                      ),
+                    ),
+                    const SizedBox(width: 2),
+                    Icon(
+                      Icons.chevron_right_rounded,
+                      size: 19,
+                      color: palette.quiet,
+                    ),
+                  ],
+                ),
+                if (attempts.isEmpty)
+                  Padding(
+                    padding: const EdgeInsets.only(left: 29, top: 4),
+                    child: Text(
+                      [current.provider, current.model]
+                              .whereType<String>()
+                              .where((part) => part.isNotEmpty)
+                              .join(' · ')
+                              .isEmpty
+                          ? '远端未提供模型信息'
+                          : [current.provider, current.model]
+                                .whereType<String>()
+                                .where((part) => part.isNotEmpty)
+                                .join(' · '),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: theme.textTheme.bodySmall,
+                    ),
+                  )
+                else
+                  Padding(
+                    padding: const EdgeInsets.only(top: 8),
+                    child: RouteAttemptPath(
+                      key: ValueKey(route.current.id),
+                      route: route,
+                      compact: true,
+                    ),
                   ),
-                ),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: Text(
-                    current.agent.isEmpty ? '未知 Agent' : current.agent,
-                    style: Theme.of(context).textTheme.titleMedium,
+                if (meta.isNotEmpty)
+                  Padding(
+                    padding: const EdgeInsets.only(left: 2, top: 8),
+                    child: Text(
+                      meta.join(' · '),
+                      style: theme.textTheme.bodySmall?.copyWith(
+                        fontFeatures: const [FontFeature.tabularFigures()],
+                      ),
+                    ),
                   ),
-                ),
-                Text(
-                  active
-                      ? '处理中'
-                      : route.failed
-                      ? '失败'
-                      : route.interrupted
-                      ? '跟踪中断'
-                      : '完成',
-                  style: Theme.of(context).textTheme.bodySmall
-                      ?.copyWith(color: color),
-                ),
-                const SizedBox(width: 4),
-                const Icon(Icons.chevron_right_rounded, size: 20),
               ],
             ),
-            if (attempts.isEmpty)
-              Padding(
-                padding: const EdgeInsets.only(left: 18, top: 4),
-                child: Text(
-                  [current.provider, current.model]
-                          .whereType<String>()
-                          .where((part) => part.isNotEmpty)
-                          .join(' · ')
-                          .isEmpty
-                      ? '远端未提供模型信息'
-                      : [current.provider, current.model]
-                            .whereType<String>()
-                            .where((part) => part.isNotEmpty)
-                            .join(' · '),
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: Theme.of(context).textTheme.bodySmall,
-                ),
-              )
-            else
-              Padding(
-                padding: const EdgeInsets.only(left: 18, top: 9),
-                child: RouteAttemptPath(
-                  key: ValueKey(route.current.id),
-                  route: route,
-                  compact: true,
-                ),
-              ),
-            if (current.status != null ||
-                current.ttftMilliseconds != null ||
-                tokens > 0)
-              Padding(
-                padding: const EdgeInsets.only(left: 18, top: 7),
-                child: Text(
-                  [
-                    if (current.status != null) 'HTTP ${current.status}',
-                    if (current.ttftMilliseconds != null)
-                      '首段 ${(current.ttftMilliseconds! / 1000).toStringAsFixed(1)} 秒',
-                    if (tokens > 0) '$tokens Token',
-                  ].join(' · '),
-                  style: Theme.of(context).textTheme.bodySmall,
-                ),
-              ),
-            const Divider(height: 22),
-          ],
+          ),
         ),
       ),
     );
@@ -335,6 +536,8 @@ class RouteDetailPage extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final palette = MagpieColors.of(context);
     final route =
         state.activeRoutes[routeId] ??
         state.recentRoutes
@@ -348,6 +551,10 @@ class RouteDetailPage extends StatelessWidget {
                 (row) => row.origin == 'gateway' && row.routeId == routeNumber,
               )
               .toList();
+    final totalTokens = rows.fold<int>(
+      0,
+      (sum, row) => sum + row.attributableTokens,
+    );
     return Scaffold(
       appBar: AppBar(title: const Text('路由详情')),
       body: route == null && rows.isEmpty
@@ -356,9 +563,26 @@ class RouteDetailPage extends StatelessWidget {
               padding: const EdgeInsets.fromLTRB(20, 12, 20, 32),
               children: [
                 if (route == null) ...[
-                  Text(
-                    rows.firstOrNull?.agentName ?? '路由请求',
-                    style: Theme.of(context).textTheme.titleLarge,
+                  Row(
+                    children: [
+                      if (rows.firstOrNull != null) ...[
+                        AgentBadgeIcon(
+                          agent: rows.first.agentName.isNotEmpty
+                              ? rows.first.agentName
+                              : rows.first.agent,
+                          size: 26,
+                        ),
+                        const SizedBox(width: 10),
+                      ],
+                      Expanded(
+                        child: Text(
+                          rows.firstOrNull?.agentName.isNotEmpty == true
+                              ? rows.first.agentName
+                              : rows.firstOrNull?.agent ?? '路由请求',
+                          style: theme.textTheme.titleLarge,
+                        ),
+                      ),
+                    ],
                   ),
                   const SizedBox(height: 6),
                   Text(
@@ -366,47 +590,178 @@ class RouteDetailPage extends StatelessWidget {
                         .whereType<String>()
                         .where((value) => value.isNotEmpty)
                         .join(' · '),
+                    style: theme.textTheme.bodySmall,
                   ),
-                  const SizedBox(height: 18),
-                  const Text('手机未观察到这次路由，以下用量来自请求账本。'),
+                  const SizedBox(height: 16),
+                  Text(
+                    '手机未观察到这次路由，以下用量来自请求账本。',
+                    style: theme.textTheme.bodySmall,
+                  ),
                 ] else ...[
-                  Text('实时路径', style: Theme.of(context).textTheme.titleMedium),
+                  Text('实时路径', style: theme.textTheme.titleMedium),
                   const SizedBox(height: 10),
-                  RouteAttemptPath(
-                    key: ValueKey(route.current.id),
-                    route: route,
+                  Container(
+                    padding: const EdgeInsets.all(12),
+                    decoration: BoxDecoration(
+                      color: theme.colorScheme.surface,
+                      borderRadius: BorderRadius.circular(16),
+                    ),
+                    child: RouteAttemptPath(
+                      key: ValueKey(route.current.id),
+                      route: route,
+                    ),
                   ),
                 ],
-                const SizedBox(height: 26),
-                Text('已结算用量', style: Theme.of(context).textTheme.titleMedium),
-                const SizedBox(height: 8),
+                const SizedBox(height: 24),
+                Row(
+                  children: [
+                    Expanded(
+                      child: Text('已结算用量', style: theme.textTheme.titleMedium),
+                    ),
+                    if (rows.isNotEmpty)
+                      Text(
+                        '${formatTokens(totalTokens)} Token',
+                        style: theme.textTheme.bodyMedium?.copyWith(
+                          color: palette.violet,
+                          fontWeight: FontWeight.w600,
+                          fontFeatures: const [FontFeature.tabularFigures()],
+                        ),
+                      ),
+                  ],
+                ),
+                const SizedBox(height: 10),
                 if (rows.isEmpty)
-                  const Text('本次用量未提供')
+                  Text('本次用量未提供', style: theme.textTheme.bodySmall)
                 else ...[
                   for (final row in rows)
-                    Padding(
-                      padding: const EdgeInsets.symmetric(vertical: 8),
-                      child: Row(
+                    Container(
+                      margin: const EdgeInsets.only(bottom: 10),
+                      padding: const EdgeInsets.all(14),
+                      decoration: BoxDecoration(
+                        color: theme.colorScheme.surface,
+                        borderRadius: BorderRadius.circular(16),
+                      ),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          Expanded(
-                            child: Text(
-                              row.model.isEmpty ? row.providerName : row.model,
-                            ),
+                          Row(
+                            children: [
+                              if (providerIconSpec(row.provider) != null) ...[
+                                ProviderBadgeIcon(
+                                  provider: row.provider,
+                                  size: 16,
+                                ),
+                                const SizedBox(width: 7),
+                              ],
+                              Expanded(
+                                child: Text(
+                                  row.model.isEmpty
+                                      ? (row.providerName.isNotEmpty
+                                            ? row.providerName
+                                            : row.provider)
+                                      : row.model,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: theme.textTheme.bodyMedium?.copyWith(
+                                    fontWeight: FontWeight.w600,
+                                  ),
+                                ),
+                              ),
+                              const SizedBox(width: 8),
+                              Text(
+                                '${formatTokens(row.attributableTokens)} Token',
+                                style: theme.textTheme.bodyMedium?.copyWith(
+                                  fontWeight: FontWeight.w600,
+                                  fontFeatures: const [
+                                    FontFeature.tabularFigures(),
+                                  ],
+                                ),
+                              ),
+                            ],
                           ),
-                          Text('${row.attributableTokens} Token'),
+                          const SizedBox(height: 6),
+                          Wrap(
+                            spacing: 14,
+                            runSpacing: 4,
+                            children: [
+                              _DetailPart(label: '输入', value: row.input),
+                              _DetailPart(label: '输出', value: row.output),
+                              if (row.cacheRead > 0)
+                                _DetailPart(label: '缓存读', value: row.cacheRead),
+                              if (row.cacheWrite > 0)
+                                _DetailPart(
+                                  label: '缓存写',
+                                  value: row.cacheWrite,
+                                ),
+                            ],
+                          ),
+                          if (row.time != null ||
+                              row.status != null && row.status! > 0 ||
+                              row.failed) ...[
+                            const SizedBox(height: 6),
+                            Text(
+                              [
+                                if (row.providerName.isNotEmpty)
+                                  row.providerName
+                                else if (row.provider.isNotEmpty)
+                                  row.provider,
+                                if (row.status != null && row.status! > 0)
+                                  'HTTP ${row.status}',
+                                if (row.failed) '失败',
+                                if (row.time != null)
+                                  formatShortTimestamp(row.time!),
+                              ].join(' · '),
+                              style: theme.textTheme.bodySmall?.copyWith(
+                                color: row.failed ? palette.red : palette.quiet,
+                              ),
+                            ),
+                          ],
                         ],
                       ),
                     ),
                 ],
                 if (rows.length > 1)
                   Padding(
-                    padding: const EdgeInsets.only(top: 12),
+                    padding: const EdgeInsets.only(top: 4),
                     child: Text(
-                      '本次合计 ${rows.fold<int>(0, (sum, row) => sum + row.attributableTokens)} Token',
+                      '本次合计 ${formatTokens(totalTokens)} Token',
+                      style: theme.textTheme.bodySmall?.copyWith(
+                        fontFeatures: const [FontFeature.tabularFigures()],
+                      ),
                     ),
                   ),
               ],
             ),
+    );
+  }
+}
+
+class _DetailPart extends StatelessWidget {
+  const _DetailPart({required this.label, required this.value});
+
+  final String label;
+  final int value;
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = MagpieColors.of(context);
+    return Text.rich(
+      TextSpan(
+        children: [
+          TextSpan(
+            text: '$label ',
+            style: Theme.of(context).textTheme.bodySmall,
+          ),
+          TextSpan(
+            text: formatTokens(value),
+            style: Theme.of(context).textTheme.bodySmall?.copyWith(
+              color: palette.ink,
+              fontWeight: FontWeight.w500,
+              fontFeatures: const [FontFeature.tabularFigures()],
+            ),
+          ),
+        ],
+      ),
     );
   }
 }

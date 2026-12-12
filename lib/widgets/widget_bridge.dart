@@ -26,14 +26,41 @@ class WidgetBinding {
     required this.template,
     this.period = 'today',
     this.window,
+    this.widthDp,
     this.heightDp,
+    this.sizeTier,
   });
   final int widgetId;
   final String gatewayId;
   final String template;
   final String period;
   final String? window;
+  final int? widthDp;
   final int? heightDp;
+  final String? sizeTier;
+
+  String get effectiveSizeTier {
+    if (sizeTier == 'small' || sizeTier == 'medium' || sizeTier == 'large') {
+      return sizeTier!;
+    }
+    final h = heightDp ?? 140;
+    final w = widthDp ?? 320;
+    if (h >= 220) return 'large';
+    if (w >= 220) return 'medium';
+    return 'small';
+  }
+
+  int get effectiveWidthDp =>
+      widthDp ?? (effectiveSizeTier == 'small' ? 150 : 320);
+
+  int get effectiveHeightDp =>
+      heightDp ?? (effectiveSizeTier == 'large' ? 300 : 140);
+
+  String get sizeLabel => switch (effectiveSizeTier) {
+    'small' => '小 · 2×2',
+    'large' => '大 · 4×4',
+    _ => '中 · 2×4',
+  };
 
   Map<String, Object?> toMap() => {
     'widgetId': widgetId,
@@ -49,8 +76,29 @@ class WidgetBinding {
     template: row['template'] as String? ?? 'routes',
     period: row['period'] as String? ?? 'today',
     window: row['window'] as String?,
+    widthDp: row['widthDp'] as int?,
     heightDp: row['heightDp'] as int?,
+    sizeTier: row['sizeTier'] as String?,
   );
+}
+
+@immutable
+class LiveSyncStatus {
+  const LiveSyncStatus({
+    required this.enabled,
+    required this.running,
+    required this.ignoringBatteryOptimizations,
+  });
+
+  static const disabled = LiveSyncStatus(
+    enabled: false,
+    running: false,
+    ignoringBatteryOptimizations: false,
+  );
+
+  final bool enabled;
+  final bool running;
+  final bool ignoringBatteryOptimizations;
 }
 
 class WidgetBridge {
@@ -72,10 +120,72 @@ class WidgetBridge {
   Future<Uint8List?> previewWidgetBinding(
     WidgetBinding binding, {
     required int widthDp,
+    int? heightDp,
   }) => widgetChannel.invokeMethod<Uint8List>('previewBinding', {
     ...binding.toMap(),
     'widthDp': widthDp,
+    'heightDp': ?heightDp,
   });
+
+  Future<LiveSyncStatus> liveSyncStatus() async {
+    try {
+      final raw = await widgetChannel.invokeMapMethod<dynamic, dynamic>(
+        'liveSyncState',
+      );
+      if (raw == null) return LiveSyncStatus.disabled;
+      return LiveSyncStatus(
+        enabled: raw['enabled'] == true,
+        running: raw['running'] == true,
+        ignoringBatteryOptimizations:
+            raw['ignoringBatteryOptimizations'] == true,
+      );
+    } on MissingPluginException {
+      return LiveSyncStatus.disabled;
+    } on PlatformException {
+      return LiveSyncStatus.disabled;
+    }
+  }
+
+  Future<bool> setLiveSync(bool enabled) async {
+    try {
+      return await widgetChannel.invokeMethod<bool>('setLiveSync', enabled) ??
+          false;
+    } on MissingPluginException {
+      return false;
+    } on PlatformException {
+      return false;
+    }
+  }
+
+  Future<void> openBatterySettings() async {
+    try {
+      await widgetChannel.invokeMethod<void>('openBatterySettings');
+    } on MissingPluginException {
+      return;
+    } on PlatformException {
+      return;
+    }
+  }
+
+  Future<void> triggerWidgetRefresh() async {
+    try {
+      await widgetChannel.invokeMethod<void>('triggerRefresh');
+    } on MissingPluginException {
+      return;
+    } on PlatformException {
+      return;
+    }
+  }
+
+  Future<void> setAppForeground(bool foreground) async {
+    try {
+      await widgetChannel.invokeMethod<void>('setAppForeground', foreground);
+    } on MissingPluginException {
+      return;
+    } on PlatformException {
+      return;
+    }
+  }
 
   Future<void> publishPreferences(QuotaFollowPreferences preferences) async {
     final next = jsonEncode(preferences.widgetJson());

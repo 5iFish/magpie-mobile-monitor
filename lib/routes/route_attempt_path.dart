@@ -7,6 +7,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../app_copy.dart';
 import '../app_theme.dart';
+import 'agent_visuals.dart';
 import 'route_feed_parser.dart';
 import 'route_monitor_state.dart';
 
@@ -203,7 +204,11 @@ class _RouteAttemptPathState extends State<RouteAttemptPath>
             '手机观察 ${TimeOfDay.fromDateTime(route.observations[a.attempt]!.toLocal()).format(context)}',
         ]),
     ];
-    final color = _agentColor(current.agent, theme.colorScheme.primary);
+    final color = agentRouteColor(
+      current.agent,
+      fallback: theme.colorScheme.primary,
+    );
+    final palette = MagpieColors.of(context);
     final flight = _flights.firstOrNull;
     final showBird =
         flight != null ||
@@ -239,6 +244,7 @@ class _RouteAttemptPathState extends State<RouteAttemptPath>
                         target,
                         color,
                         theme.dividerColor,
+                        palette.red,
                         _animate && (!_terminal || flight != null),
                         current.failed,
                       ),
@@ -307,16 +313,6 @@ class _RouteAttemptPathState extends State<RouteAttemptPath>
   }
 }
 
-Color _agentColor(String agent, Color fallback) =>
-    switch (agent.toLowerCase().split(' ').first) {
-      'claude' => const Color(0xffd97757),
-      'codex' => const Color(0xff858ad7),
-      'gemini' => const Color(0xff2e9fc9),
-      'zcode' => const Color(0xffbd8638),
-      'cursor' => const Color(0xff25a98f),
-      _ => fallback,
-    };
-
 class _Station extends StatelessWidget {
   const _Station({this.agent, required this.color, required this.compact});
   final String? agent;
@@ -350,27 +346,8 @@ class _Station extends StatelessWidget {
                 color: ink,
                 excludeFromSemantics: true,
               )
-            else if (agent!.toLowerCase().split(' ').first == 'zcode')
-              Image.asset(
-                'assets/zcode.png',
-                width: 22,
-                height: 22,
-                excludeFromSemantics: true,
-              )
             else
-              Container(
-                width: 22,
-                height: 22,
-                decoration: BoxDecoration(
-                  color: ink,
-                  borderRadius: BorderRadius.circular(6),
-                ),
-                child: Icon(
-                  Icons.terminal_rounded,
-                  size: 16,
-                  color: theme.colorScheme.surface,
-                ),
-              ),
+              AgentBadgeIcon(agent: agent!, size: 22, color: color),
             const SizedBox(height: 4),
             if (!compact || hub)
               Text(
@@ -442,6 +419,7 @@ class _Upstream {
     Color agent,
   ) {
     final theme = Theme.of(context);
+    final palette = MagpieColors.of(context);
     final a = activity;
     final waiting = a.attempt == 0;
     final status = _status(a, current);
@@ -449,9 +427,9 @@ class _Upstream {
     final color = a.phase == 'dropped' || a.status == 499
         ? theme.colorScheme.onSurfaceVariant
         : a.failed
-        ? (current ? theme.colorScheme.error : AppColors.amber)
+        ? (current ? palette.red : palette.amber)
         : a.phase == 'done'
-        ? AppColors.green
+        ? palette.green
         : agent;
     final subtle = theme.colorScheme.onSurfaceVariant;
     Widget line(String value, {Color? tint, bool bold = false, Key? key}) =>
@@ -496,10 +474,20 @@ class _Upstream {
                 Expanded(child: line('第 ${a.attempt} 次尝试')),
               ],
             ),
-            line(
-              a.provider?.isNotEmpty == true ? a.provider! : '供应商未提供',
-              bold: true,
-              tint: ink,
+            Row(
+              children: [
+                if (providerIconSpec(a.provider) != null) ...[
+                  ProviderBadgeIcon(provider: a.provider, size: compact ? 12 : 13),
+                  const SizedBox(width: 4),
+                ],
+                Expanded(
+                  child: line(
+                    a.provider?.isNotEmpty == true ? a.provider! : '供应商未提供',
+                    bold: true,
+                    tint: ink,
+                  ),
+                ),
+              ],
             ),
             if (hasModel) line(a.model!),
           ],

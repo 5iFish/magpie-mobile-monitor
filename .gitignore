@@ -21,6 +21,9 @@ migrate_working_dir/
 *.jks
 *.keystore
 
+# Machine-local agent notes
+AGENTS.local.md
+
 # IntelliJ related
 *.iml
 *.ipr

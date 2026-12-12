@@ -307,6 +307,88 @@ void main() {
     expect(find.text('保存卡片'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
+
+  testWidgets('supports small, medium, and large card size tiers and overview template', (
+    tester,
+  ) async {
+    _setViewport(tester, const Size(390, 844));
+    final bridge = _FakeWidgetBridge([
+      _binding(201, template: 'routes', widthDp: 150, heightDp: 140, sizeTier: 'small'),
+      _binding(202, template: 'overview', widthDp: 320, heightDp: 140, sizeTier: 'medium'),
+      _binding(203, template: 'overview', widthDp: 320, heightDp: 300, sizeTier: 'large'),
+    ]);
+    final follows = ValueNotifier(const QuotaFollowPreferences());
+    addTearDown(follows.dispose);
+
+    await tester.pumpWidget(
+      _managementApp(
+        controller: _FakeMonitorController(instances: [homeGateway]),
+        follows: follows,
+        bridge: bridge,
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.textContaining('小 · 2×2'), findsOneWidget);
+    expect(find.textContaining('中 · 2×4'), findsOneWidget);
+    expect(find.textContaining('大 · 4×4'), findsOneWidget);
+    expect(find.text('桌面卡片 2 · 综合监控'), findsOneWidget);
+    expect(find.text('桌面卡片 3 · 综合监控'), findsOneWidget);
+
+    // Small 2x2 hides overview and requests a 150dp preview.
+    await tester.tap(find.byTooltip('编辑桌面卡片 1'));
+    await tester.pumpAndSettle();
+    expect(bridge.previewWidths.last, 150);
+    expect(find.text('综合监控'), findsNothing);
+    await tester.tap(find.text('取消').last);
+    await tester.pumpAndSettle();
+
+    // Large 4x4 shows overview + quota follow summary.
+    await tester.tap(find.byTooltip('编辑桌面卡片 3'));
+    await tester.pumpAndSettle();
+    expect(bridge.previewWidths.last, 320);
+    expect(find.text('综合监控'), findsOneWidget);
+    await tester.scrollUntilVisible(
+      find.text('管理'),
+      260,
+      scrollable: _editorScrollable(),
+    );
+    expect(find.text('额度只显示已关注的供应商'), findsOneWidget);
+  });
+
+  testWidgets('toggles live widget sync and triggers immediate refresh', (
+    tester,
+  ) async {
+    _setViewport(tester, const Size(390, 844));
+    final bridge = _FakeWidgetBridge([
+      _binding(210, template: 'overview', widthDp: 320, heightDp: 140, sizeTier: 'medium'),
+    ]);
+    final follows = ValueNotifier(const QuotaFollowPreferences());
+    addTearDown(follows.dispose);
+
+    await tester.pumpWidget(
+      _managementApp(
+        controller: _FakeMonitorController(instances: [homeGateway]),
+        follows: follows,
+        bridge: bridge,
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.scrollUntilVisible(
+      find.text('后台实时更新桌面卡片'),
+      200,
+      scrollable: find.byType(Scrollable).first,
+    );
+    await tester.tap(find.text('后台实时更新桌面卡片'));
+    await tester.pumpAndSettle();
+    expect(bridge.liveSyncEnabled, isTrue);
+    expect(find.text('去设置'), findsOneWidget);
+
+    await tester.tap(find.text('立即刷新全部卡片'));
+    await tester.pumpAndSettle();
+    expect(bridge.refreshTriggers, 1);
+  });
 }
 
 Finder _editorScrollable() => find.byType(Scrollable).last;
@@ -332,13 +414,18 @@ WidgetBinding _binding(
   required String template,
   String period = 'today',
   String? window,
+  int? widthDp,
+  int heightDp = 180,
+  String? sizeTier,
 }) => WidgetBinding(
   widgetId: id,
   gatewayId: homeGateway.id,
   template: template,
   period: period,
   window: window,
-  heightDp: 180,
+  widthDp: widthDp,
+  heightDp: heightDp,
+  sizeTier: sizeTier,
 );
 
 ProviderQuota _quota({required String account}) => ProviderQuota(
@@ -397,6 +484,29 @@ class _FakeWidgetBridge extends WidgetBridge {
   final List<WidgetBinding> saved = [];
   final List<WidgetBinding> previewed = [];
   final List<int> previewWidths = [];
+  bool liveSyncEnabled = false;
+  int refreshTriggers = 0;
+
+  @override
+  Future<LiveSyncStatus> liveSyncStatus() async => LiveSyncStatus(
+    enabled: liveSyncEnabled,
+    running: liveSyncEnabled,
+    ignoringBatteryOptimizations: false,
+  );
+
+  @override
+  Future<bool> setLiveSync(bool enabled) async {
+    liveSyncEnabled = enabled;
+    return enabled;
+  }
+
+  @override
+  Future<void> triggerWidgetRefresh() async {
+    refreshTriggers++;
+  }
+
+  @override
+  Future<void> openBatterySettings() async {}
 
   @override
   Future<List<WidgetBinding>> widgetBindings() async => [...bindings];
@@ -415,6 +525,7 @@ class _FakeWidgetBridge extends WidgetBridge {
   Future<Uint8List?> previewWidgetBinding(
     WidgetBinding binding, {
     required int widthDp,
+    int? heightDp,
   }) {
     previewed.add(binding);
     previewWidths.add(widthDp);

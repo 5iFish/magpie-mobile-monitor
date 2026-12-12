@@ -17,8 +17,74 @@ internal class WidgetStore(
     fun snapshots(id: String) = json(preferences.getString("snapshot.$id", null))
     fun binding(widget: Int) = json(preferences.getString("widget.$widget", null))
     fun widgetPreferences() = json(preferences.getString(WIDGET_PREFERENCES_KEY, null))
-    fun widgets(): IntArray = widgetIdProvider?.invoke() ?: AppWidgetManager.getInstance(context)
-        .getAppWidgetIds(ComponentName(context, MagpieWidgetProvider::class.java))
+
+    fun widgets(): IntArray {
+        widgetIdProvider?.let { return it() }
+        val manager = AppWidgetManager.getInstance(context)
+        val ids = LinkedHashSet<Int>()
+        for (provider in providerComponents(context)) {
+            for (id in manager.getAppWidgetIds(provider)) ids.add(id)
+        }
+        return ids.toIntArray()
+    }
+
+    fun boundGatewayIds(): List<String> =
+        widgets().map { binding(it).optString("id") }.filter { catalog.has(it) }.distinct()
+
+    fun isLiveSyncEnabled(): Boolean = preferences.getBoolean(LIVE_SYNC_KEY, false)
+
+    fun setLiveSyncEnabled(enabled: Boolean) {
+        preferences.edit().putBoolean(LIVE_SYNC_KEY, enabled).apply()
+    }
+
+    fun isRefreshing(nowMs: Long = System.currentTimeMillis()): Boolean =
+        preferences.getLong(REFRESHING_UNTIL_KEY, 0L) > nowMs
+
+    fun setRefreshing(refreshing: Boolean, nowMs: Long = System.currentTimeMillis()) {
+        val edit = preferences.edit()
+        if (refreshing) {
+            edit.putLong(REFRESHING_UNTIL_KEY, nowMs + 15_000L)
+        } else {
+            edit.remove(REFRESHING_UNTIL_KEY)
+        }
+        edit.apply()
+    }
+
+    fun updateSnapshotAtomic(
+        id: String,
+        version: Int,
+        transform: (JSONObject?) -> JSONObject,
+    ): Boolean = synchronized(snapshotLock) {
+        if (catalog.optJSONObject(id)?.optInt("version") != version) return@synchronized false
+        val previousRaw = preferences.getString("snapshot.$id", null)
+        val previous = previousRaw?.let { runCatching { JSONObject(it) }.getOrNull() }
+        val next = transform(previous)
+        if (next.optInt("schemaVersion") != 1 || next.optString("instanceId") != id) {
+            return@synchronized false
+        }
+        val encoded = next.toString()
+        if (encoded == previousRaw) return@synchronized true
+        preferences.edit().putString("snapshot.$id", encoded).apply()
+        redraw(id)
+        true
+    }
+
+    fun providerTier(widget: Int): WidgetSizeTier? {
+        val className = runCatching {
+            AppWidgetManager.getInstance(context).getAppWidgetInfo(widget)?.provider?.className
+        }.getOrNull() ?: return null
+        return when (className) {
+            MagpieWidgetSmallProvider::class.java.name -> WidgetSizeTier.SMALL
+            MagpieWidgetLargeProvider::class.java.name -> WidgetSizeTier.LARGE
+            MagpieWidgetProvider::class.java.name -> WidgetSizeTier.MEDIUM
+            else -> null
+        }
+    }
+
+    fun defaultTemplateFor(widget: Int): String {
+        val tier = providerTier(widget) ?: widgetSizeTier(widthDp(widget), heightDp(widget))
+        return if (tier == WidgetSizeTier.SMALL) "routes" else "overview"
+    }
 
     fun ensureDefaultBinding(widget: Int): JSONObject {
         val existing = binding(widget)
@@ -27,7 +93,12 @@ internal class WidgetStore(
             catalog.optJSONObject(id)?.optBoolean("selected", false) == true
         }.sorted().firstOrNull().orEmpty()
         if (existing.optBoolean("pendingGateway") && selected.isEmpty()) return existing
-        return JSONObject().put("id", selected).put("template", "routes").put("period", "today").also {
+        val template = if (existing.has("template")) {
+            existing.optString("template", defaultTemplateFor(widget))
+        } else {
+            defaultTemplateFor(widget)
+        }
+        return JSONObject().put("id", selected).put("template", template).put("period", "today").also {
             if (selected.isEmpty()) it.put("pendingGateway", true)
             preferences.edit().putString("widget.$widget", it.toString()).apply()
         }
@@ -38,15 +109,45 @@ internal class WidgetStore(
         if (renderer != null) renderer(widget) else MagpieWidgetProvider.render(context, widget, this)
     }
 
-    fun heightDp(widget: Int): Int = AppWidgetManager.getInstance(context).getAppWidgetOptions(widget)
-        .getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT, 120).takeIf { it > 0 } ?: 120
+    fun widthDp(widget: Int): Int {
+        val measured = runCatching {
+            AppWidgetManager.getInstance(context).getAppWidgetOptions(widget)
+                .getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH, 0)
+        }.getOrDefault(0)
+        if (measured > 0) return measured
+        return when (providerTier(widget)) {
+            WidgetSizeTier.SMALL -> 150
+            WidgetSizeTier.LARGE -> 320
+            WidgetSizeTier.MEDIUM, null -> 320
+        }
+    }
+
+    fun heightDp(widget: Int): Int {
+        val measured = runCatching {
+            AppWidgetManager.getInstance(context).getAppWidgetOptions(widget)
+                .getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT, 0)
+        }.getOrDefault(0)
+        if (measured > 0) return measured
+        return when (providerTier(widget)) {
+            WidgetSizeTier.SMALL -> 140
+            WidgetSizeTier.LARGE -> 300
+            WidgetSizeTier.MEDIUM, null -> 140
+        }
+    }
+
+    fun sizeTier(widget: Int): WidgetSizeTier = widgetSizeTier(widthDp(widget), heightDp(widget))
 
     private fun bindingRecords(): List<Map<String, Any?>> = widgets().map { widget ->
         val config = ensureDefaultBinding(widget)
+        val width = widthDp(widget)
+        val height = heightDp(widget)
         linkedMapOf<String, Any?>(
-            "widgetId" to widget, "heightDp" to heightDp(widget),
+            "widgetId" to widget,
+            "widthDp" to width,
+            "heightDp" to height,
+            "sizeTier" to widgetSizeTier(width, height).code,
             "id" to config.optString("id"),
-            "template" to config.optString("template", "routes"),
+            "template" to config.optString("template", defaultTemplateFor(widget)),
             "period" to config.optString("period", "today"),
         ).apply { config.str("window")?.let { put("window", it) } }
     }
@@ -100,7 +201,14 @@ internal class WidgetStore(
         redraw()
     }
 
-    fun register(messenger: BinaryMessenger, takeLink: () -> String? = { null }, finished: (Boolean) -> Unit = {}): MethodChannel {
+    fun register(
+        messenger: BinaryMessenger,
+        takeLink: () -> String? = { null },
+        finished: (Boolean) -> Unit = {},
+        requestLiveSync: ((Boolean) -> Boolean)? = null,
+        batterySettingsOpener: (() -> Unit)? = null,
+        isIgnoringBatteryOptimizations: (() -> Boolean)? = null,
+    ): MethodChannel {
         val channel = MethodChannel(messenger, "magpie.mobile/widgets")
         channel.setMethodCallHandler { call, reply ->
             try {
@@ -125,27 +233,62 @@ internal class WidgetStore(
                         val id = call.argument<String>("id")!!
                         val version = call.argument<Int>("version")
                         val value = call.argument<String>("snapshot")!!
-                        val result = when {
-                            catalog.optJSONObject(id)?.optInt("version") != version -> "removed"
-                            preferences.getString("snapshot.$id", null) != call.argument<String>("previous") -> "conflict"
-                            else -> {
-                                val record = JSONObject(value)
-                                require(record.optInt("schemaVersion") == 1 && record.optString("instanceId") == id)
-                                preferences.edit().putString("snapshot.$id", value).apply()
-                                redraw(id); "saved"
+                        val result = synchronized(snapshotLock) {
+                            when {
+                                catalog.optJSONObject(id)?.optInt("version") != version -> "removed"
+                                preferences.getString("snapshot.$id", null) != call.argument<String>("previous") -> "conflict"
+                                else -> {
+                                    val record = JSONObject(value)
+                                    require(record.optInt("schemaVersion") == 1 && record.optString("instanceId") == id)
+                                    preferences.edit().putString("snapshot.$id", value).apply()
+                                    redraw(id); "saved"
+                                }
                             }
                         }
                         reply.success(result)
                     }
                     "takeLink" -> reply.success(takeLink())
-                    "boundIds" -> reply.success(widgets().map { binding(it).optString("id") }.filter { catalog.has(it) }.distinct())
+                    "boundIds" -> reply.success(boundGatewayIds())
                     "bindings" -> reply.success(bindingRecords())
                     "saveBinding" -> { saveBinding(call.arguments); reply.success(null) }
                     "previewBinding" -> {
                         val (widget, draft) = validatedBinding(call.arguments)
-                        reply.success(widgetPreview(context, this, widget, draft, call.argument<Int>("widthDp") ?: 320, heightDp(widget)))
+                        val width = call.argument<Int>("widthDp") ?: widthDp(widget)
+                        val height = call.argument<Int>("heightDp") ?: heightDp(widget)
+                        reply.success(widgetPreview(context, this, widget, draft, width, height))
                     }
                     "widgetPreferences" -> { saveWidgetPreferences(call.arguments); reply.success(null) }
+                    "liveSyncState" -> reply.success(
+                        mapOf(
+                            "enabled" to isLiveSyncEnabled(),
+                            "running" to WidgetLiveService.isRunning.get(),
+                            "ignoringBatteryOptimizations" to (isIgnoringBatteryOptimizations?.invoke() ?: false),
+                        ),
+                    )
+                    "setLiveSync" -> {
+                        val enabled = call.arguments == true
+                        setLiveSyncEnabled(enabled)
+                        val active = requestLiveSync?.invoke(enabled) ?: run {
+                            WidgetLiveService.syncState(context)
+                            enabled
+                        }
+                        reply.success(active)
+                    }
+                    "openBatterySettings" -> {
+                        batterySettingsOpener?.invoke()
+                        reply.success(null)
+                    }
+                    "triggerRefresh" -> {
+                        setRefreshing(true)
+                        redraw()
+                        MagpieWidgetProvider.ensurePeriodicRefresh(context)
+                        MagpieWidgetProvider.enqueueRefresh(context, immediate = true)
+                        reply.success(null)
+                    }
+                    "setAppForeground" -> {
+                        WidgetLiveService.setAppForeground(context, call.arguments == true)
+                        reply.success(null)
+                    }
                     "backgroundFinished" -> { reply.success(null); finished(call.arguments == true) }
                     else -> reply.notImplemented()
                 }
@@ -157,9 +300,19 @@ internal class WidgetStore(
     fun redraw(id: String? = null) {
         for (widget in widgets()) if (id == null || binding(widget).optString("id") == id) renderWidget(widget)
     }
+
     private fun json(raw: String?): JSONObject = runCatching { JSONObject(raw ?: "{}") }.getOrDefault(JSONObject())
 
     companion object {
         internal const val WIDGET_PREFERENCES_KEY = "widget_preferences"
+        internal const val LIVE_SYNC_KEY = "live_widget_sync"
+        internal const val REFRESHING_UNTIL_KEY = "refreshing_until_ms"
+        private val snapshotLock = Any()
+
+        internal fun providerComponents(context: Context): List<ComponentName> = listOf(
+            ComponentName(context, MagpieWidgetSmallProvider::class.java),
+            ComponentName(context, MagpieWidgetProvider::class.java),
+            ComponentName(context, MagpieWidgetLargeProvider::class.java),
+        )
     }
 }

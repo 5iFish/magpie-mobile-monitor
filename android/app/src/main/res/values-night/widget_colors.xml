@@ -3,6 +3,12 @@
     <color name="widget_ink">#F0EEF3</color>
     <color name="widget_muted">#C4C0CD</color>
     <color name="widget_paper">#24232A</color>
+    <color name="widget_panel">#2E2D37</color>
+    <color name="widget_track">#3C3B47</color>
+    <color name="widget_divider">#383744</color>
+    <color name="widget_ok">#6FD99B</color>
+    <color name="widget_warn">#F2B544</color>
+    <color name="widget_danger">#F28B82</color>
     <color name="widget_editor_canvas">#19191C</color>
     <color name="widget_editor_surface">#24232A</color>
     <color name="widget_editor_selected">#3A354F</color>

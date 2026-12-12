@@ -77,6 +77,7 @@ class _WirePainter extends CustomPainter {
     this.target,
     this.accent,
     this.line,
+    this.error,
     this.live,
     this.failed,
   ) : super(repaint: clock);
@@ -84,7 +85,7 @@ class _WirePainter extends CustomPainter {
   final _PathLayout layout;
   final ValueNotifier<int> clock;
   final int target;
-  final Color accent, line;
+  final Color accent, line, error;
   final bool live, failed;
 
   @override
@@ -93,7 +94,7 @@ class _WirePainter extends CustomPainter {
       ..style = PaintingStyle.stroke
       ..strokeWidth = 1.5;
     void wire(PathMetric metric, bool selected) {
-      paint.color = selected ? (failed ? AppColors.red : accent) : line;
+      paint.color = selected ? (failed ? error : accent) : line;
       if (!selected || !live) {
         canvas.drawPath(metric.extractPath(0, metric.length), paint);
         return;

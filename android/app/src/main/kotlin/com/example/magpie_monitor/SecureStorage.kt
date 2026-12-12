@@ -5,7 +5,6 @@ import android.security.keystore.KeyProperties
 import android.util.Base64
 import android.content.Context
 import io.flutter.plugin.common.BinaryMessenger
-import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
 import java.nio.charset.StandardCharsets
 import java.security.KeyStore
@@ -51,7 +50,7 @@ internal class SecureStorage(private val context: Context) {
             }
     }
 
-    private fun readSecret(reference: String): String? {
+    internal fun readSecret(reference: String): String? {
         val encoded = context.getSharedPreferences(preferencesName, Context.MODE_PRIVATE)
             .getString(reference, null) ?: return null
         val payload = Base64.decode(encoded, Base64.NO_WRAP)

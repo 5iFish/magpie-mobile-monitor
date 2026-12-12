@@ -41,27 +41,30 @@ class SettingsPage extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final palette = MagpieColors.of(context);
     final selected = controller.selectedInstance;
     final checks = controller.connectionChecks;
+    final visibleCount = dashboard.order.where(dashboard.isVisible).length;
     return RefreshIndicator.adaptive(
       onRefresh: onRefresh,
       child: ListView(
         physics: const AlwaysScrollableScrollPhysics(),
         padding: const EdgeInsets.fromLTRB(20, 18, 20, 32),
         children: [
-          Text('网关与连接', style: Theme.of(context).textTheme.titleLarge),
+          Text('网关与连接', style: theme.textTheme.titleLarge),
           const SizedBox(height: 6),
           Text(
             '管理远端地址、密钥和手机上的显示方式',
-            style: Theme.of(context).textTheme.bodySmall,
+            style: theme.textTheme.bodySmall,
           ),
-          const SizedBox(height: 22),
+          const SizedBox(height: 14),
           Row(
             children: [
               Expanded(
                 child: Text(
                   '已配置网关',
-                  style: Theme.of(context).textTheme.titleMedium,
+                  style: theme.textTheme.titleMedium,
                 ),
               ),
               TextButton.icon(
@@ -71,106 +74,170 @@ class SettingsPage extends StatelessWidget {
               ),
             ],
           ),
-          if (controller.instances.isEmpty)
-            const Padding(
-              padding: EdgeInsets.symmetric(vertical: 14),
-              child: Text('还没有配置网关。添加远端地址和只读密钥即可开始监控。'),
-            )
-          else
-            for (final instance in controller.instances)
-              _GatewayLine(
-                instance: instance,
-                selected: selected?.id == instance.id,
-                onSelect: () => controller.selectGateway(instance.id),
-                onEdit: () => onEditGateway(instance),
-              ),
-          const SizedBox(height: 24),
-          if (onManageWidgets != null)
-            ListTile(
-              contentPadding: EdgeInsets.zero,
-              leading: const Icon(Icons.widgets_outlined),
-              title: const Text('桌面卡片'),
-              subtitle: const Text('管理已放置的卡片，预览并选择显示内容'),
-              trailing: const Icon(Icons.chevron_right_rounded),
-              onTap: onManageWidgets,
-            ),
-          ListTile(
-            contentPadding: EdgeInsets.zero,
-            leading: const Icon(Icons.star_border_rounded),
-            title: const Text('关注的订阅额度'),
-            subtitle: Text(
-              selected == null ? '先添加网关' : '已关注 $followCount 项 · 管理额度排序和卡片显示数量',
-            ),
-            trailing: const Icon(Icons.chevron_right_rounded),
-            onTap: onManageFollows,
+          const SizedBox(height: 4),
+          _SettingsCard(
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+            child: controller.instances.isEmpty
+                ? const Padding(
+                    padding: EdgeInsets.symmetric(vertical: 4),
+                    child: Text('还没有配置网关。添加远端地址和只读密钥即可开始监控。'),
+                  )
+                : Column(
+                    children: [
+                      for (var i = 0; i < controller.instances.length; i++) ...[
+                        if (i > 0) Divider(height: 1, color: theme.dividerColor),
+                        _GatewayLine(
+                          instance: controller.instances[i],
+                          selected: selected?.id == controller.instances[i].id,
+                          onSelect: () => controller.selectGateway(
+                            controller.instances[i].id,
+                          ),
+                          onEdit: () => onEditGateway(controller.instances[i]),
+                        ),
+                      ],
+                    ],
+                  ),
           ),
-          const SizedBox(height: 20),
-          Text('监控首页', style: Theme.of(context).textTheme.titleMedium),
-          const SizedBox(height: 5),
+          const SizedBox(height: 12),
+          _SettingsCard(
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 2),
+            child: Column(
+              children: [
+                if (onManageWidgets != null) ...[
+                  ListTile(
+                    contentPadding: EdgeInsets.zero,
+                    visualDensity: VisualDensity.compact,
+                    leading: const Icon(Icons.widgets_outlined),
+                    title: const Text('桌面卡片'),
+                    subtitle: const Text('管理已放置的小/中/大卡片，预览并选择显示内容'),
+                    trailing: const Icon(Icons.chevron_right_rounded),
+                    onTap: onManageWidgets,
+                  ),
+                  Divider(height: 1, color: theme.dividerColor),
+                ],
+                ListTile(
+                  contentPadding: EdgeInsets.zero,
+                  visualDensity: VisualDensity.compact,
+                  leading: const Icon(Icons.star_border_rounded),
+                  title: const Text('关注的订阅额度'),
+                  subtitle: Text(
+                    selected == null
+                        ? '先添加网关'
+                        : '已关注 $followCount 项 · 管理额度排序和卡片显示数量',
+                  ),
+                  trailing: const Icon(Icons.chevron_right_rounded),
+                  onTap: onManageFollows,
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 14),
+          Text('监控首页', style: theme.textTheme.titleMedium),
+          const SizedBox(height: 4),
           Text(
             '调整模块顺序，关闭不需要显示的内容。',
-            style: Theme.of(context).textTheme.bodySmall,
+            style: theme.textTheme.bodySmall,
           ),
-          const SizedBox(height: 5),
-          for (var index = 0; index < dashboard.order.length; index++)
-            _DashboardModuleLine(
-              module: dashboard.order[index],
-              visible: dashboard.isVisible(dashboard.order[index]),
-              canMoveUp: index > 0,
-              canMoveDown: index < dashboard.order.length - 1,
-              onMoveUp: () => onDashboardChanged(
-                dashboard.reorder(from: index, to: index - 1),
-              ),
-              onMoveDown: () => onDashboardChanged(
-                dashboard.reorder(from: index, to: index + 2),
-              ),
-              onVisibilityChanged: (visible) => onDashboardChanged(
-                dashboard.setVisible(dashboard.order[index], visible),
-              ),
+          const SizedBox(height: 6),
+          _SettingsCard(
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 2),
+            child: Column(
+              children: [
+                for (var index = 0; index < dashboard.order.length; index++) ...[
+                  if (index > 0) Divider(height: 1, color: theme.dividerColor),
+                  _DashboardModuleLine(
+                    module: dashboard.order[index],
+                    visible: dashboard.isVisible(dashboard.order[index]),
+                    canToggleOff: visibleCount > 1,
+                    canMoveUp: index > 0,
+                    canMoveDown: index < dashboard.order.length - 1,
+                    onMoveUp: () => onDashboardChanged(
+                      dashboard.reorder(from: index, to: index - 1),
+                    ),
+                    onMoveDown: () => onDashboardChanged(
+                      dashboard.reorder(from: index, to: index + 2),
+                    ),
+                    onVisibilityChanged: (visible) => onDashboardChanged(
+                      dashboard.setVisible(dashboard.order[index], visible),
+                    ),
+                  ),
+                ],
+              ],
             ),
-          const SizedBox(height: 24),
-          Text('连接诊断', style: Theme.of(context).textTheme.titleMedium),
-          const SizedBox(height: 7),
-          if (selected == null)
-            Text(
-              '选择或添加一个网关后运行诊断。',
-              style: Theme.of(context).textTheme.bodySmall,
-            )
-          else ...[
-            Text(
-              selected.address,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: Theme.of(context).textTheme.bodySmall,
-            ),
-            const SizedBox(height: 8),
-            for (final check in checks)
-              _DiagnosticLine(
-                label: _endpointName(check.endpoint),
-                result: check.message,
-                status: check.statusCode,
-              ),
-            if (checks.isEmpty)
-              Text(
-                '尚未完成连接检查。向下拉动刷新，重新读取四项只读接口。',
-                style: Theme.of(context).textTheme.bodySmall,
-              ),
-            const SizedBox(height: 8),
-            OutlinedButton.icon(
-              onPressed: controller.isSynchronizing ? null : onRefresh,
-              icon: const Icon(Icons.refresh_rounded),
-              label: const Text('重新检查连接'),
-              style: OutlinedButton.styleFrom(minimumSize: const Size(48, 48)),
-            ),
-          ],
-          const SizedBox(height: 24),
-          if (onManageWidgets == null)
+          ),
+          const SizedBox(height: 20),
+          Text('连接诊断', style: theme.textTheme.titleMedium),
+          const SizedBox(height: 8),
+          _SettingsCard(
+            child: selected == null
+                ? Text(
+                    '选择或添加一个网关后运行诊断。',
+                    style: theme.textTheme.bodySmall,
+                  )
+                : Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        selected.address,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: theme.textTheme.bodySmall,
+                      ),
+                      const SizedBox(height: 8),
+                      for (final check in checks)
+                        _DiagnosticLine(
+                          label: _endpointName(check.endpoint),
+                          result: check.message,
+                          status: check.statusCode,
+                        ),
+                      if (checks.isEmpty)
+                        Text(
+                          controller.checkingConnection
+                              ? '正在检查四项只读接口…'
+                              : '尚未完成连接检查。点击下方按钮或下拉刷新以读取四项只读接口。',
+                          style: theme.textTheme.bodySmall,
+                        ),
+                      const SizedBox(height: 10),
+                      OutlinedButton.icon(
+                        onPressed:
+                            controller.isSynchronizing ||
+                                controller.checkingConnection
+                            ? null
+                            : onRefresh,
+                        icon: controller.checkingConnection
+                            ? const SizedBox.square(
+                                dimension: 16,
+                                child: CircularProgressIndicator(
+                                  strokeWidth: 2,
+                                ),
+                              )
+                            : const Icon(Icons.refresh_rounded),
+                        label: Text(
+                          controller.checkingConnection ? '正在检查连接…' : '重新检查连接',
+                        ),
+                        style: OutlinedButton.styleFrom(
+                          minimumSize: const Size(48, 46),
+                        ),
+                      ),
+                      const SizedBox(height: 10),
+                      Text(
+                        '浏览器连接 · 远端未提供',
+                        style: theme.textTheme.bodySmall?.copyWith(
+                          color: palette.quiet,
+                        ),
+                      ),
+                    ],
+                  ),
+          ),
+          if (onManageWidgets == null) ...[
+            const SizedBox(height: 14),
             Text(
               '桌面小组件可以在系统组件库中添加和编辑。',
-              style: Theme.of(context).textTheme.bodySmall,
+              style: theme.textTheme.bodySmall,
             ),
-          const SizedBox(height: 24),
-          Text('外观', style: Theme.of(context).textTheme.titleMedium),
+          ],
+          const SizedBox(height: 20),
+          Text('外观', style: theme.textTheme.titleMedium),
           const SizedBox(height: 8),
           SegmentedButton<ThemeMode>(
             segments: const [
@@ -194,31 +261,40 @@ class SettingsPage extends StatelessWidget {
             onSelectionChanged: (selection) =>
                 onThemeModeChanged(selection.first),
           ),
-          const SizedBox(height: 24),
-          Text('隐私与本地数据', style: Theme.of(context).textTheme.titleMedium),
-          const SizedBox(height: 7),
-          SwitchListTile.adaptive(
-            contentPadding: EdgeInsets.zero,
-            title: const Text('隐藏 Provider 账号别名'),
-            subtitle: const Text('在额度列表中隐藏账号别名。桌面卡片不会保存账号别名。'),
-            value: hideProviderAliases,
-            onChanged: onHideProviderAliasesChanged,
-          ),
-          const Text(
-            '密钥保存在 iOS Keychain 或 Android Keystore 加密存储中。共享给桌面小组件的内容只包含路由摘要、汇总 Token 与额度读数。',
-          ),
-          const SizedBox(height: 12),
-          OutlinedButton.icon(
-            onPressed: selected == null ? null : () => _confirmClear(context),
-            icon: const Icon(Icons.delete_sweep_outlined),
-            label: const Text('清除本地缓存和账本'),
-            style: OutlinedButton.styleFrom(
-              foregroundColor: AppColors.secondary,
-              minimumSize: const Size(48, 48),
+          const SizedBox(height: 20),
+          Text('隐私与本地数据', style: theme.textTheme.titleMedium),
+          const SizedBox(height: 8),
+          _SettingsCard(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                SwitchListTile.adaptive(
+                  contentPadding: EdgeInsets.zero,
+                  title: const Text('隐藏 Provider 账号别名'),
+                  subtitle: const Text('在额度列表中隐藏账号别名。桌面卡片不会保存账号别名。'),
+                  value: hideProviderAliases,
+                  onChanged: onHideProviderAliasesChanged,
+                ),
+                const SizedBox(height: 6),
+                Text(
+                  '密钥保存在 iOS Keychain 或 Android Keystore 加密存储中。共享给桌面小组件的内容只包含路由摘要、汇总 Token 与额度读数。',
+                  style: theme.textTheme.bodySmall,
+                ),
+                const SizedBox(height: 12),
+                OutlinedButton.icon(
+                  onPressed: selected == null
+                      ? null
+                      : () => _confirmClear(context),
+                  icon: const Icon(Icons.delete_sweep_outlined),
+                  label: const Text('清除本地缓存和账本'),
+                  style: OutlinedButton.styleFrom(
+                    foregroundColor: palette.secondary,
+                    minimumSize: const Size(48, 46),
+                  ),
+                ),
+              ],
             ),
           ),
-          const SizedBox(height: 18),
-          Text('浏览器连接 · 远端未提供', style: Theme.of(context).textTheme.bodySmall),
         ],
       ),
     );
@@ -254,10 +330,32 @@ class SettingsPage extends StatelessWidget {
   }
 }
 
+class _SettingsCard extends StatelessWidget {
+  const _SettingsCard({
+    required this.child,
+    this.padding = const EdgeInsets.all(14),
+  });
+
+  final Widget child;
+  final EdgeInsetsGeometry padding;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return Material(
+      color: theme.colorScheme.surface,
+      borderRadius: BorderRadius.circular(18),
+      clipBehavior: Clip.antiAlias,
+      child: Padding(padding: padding, child: child),
+    );
+  }
+}
+
 class _DashboardModuleLine extends StatelessWidget {
   const _DashboardModuleLine({
     required this.module,
     required this.visible,
+    required this.canToggleOff,
     required this.canMoveUp,
     required this.canMoveDown,
     required this.onMoveUp,
@@ -267,6 +365,7 @@ class _DashboardModuleLine extends StatelessWidget {
 
   final DashboardModule module;
   final bool visible;
+  final bool canToggleOff;
   final bool canMoveUp;
   final bool canMoveDown;
   final VoidCallback onMoveUp;
@@ -275,6 +374,7 @@ class _DashboardModuleLine extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final palette = MagpieColors.of(context);
     final (label, icon) = switch (module) {
       DashboardModule.activeRoutes => ('活动路由', Icons.alt_route_outlined),
       DashboardModule.tokenUsage => ('Token 用量', Icons.data_usage_outlined),
@@ -282,7 +382,7 @@ class _DashboardModuleLine extends StatelessWidget {
     };
     return ListTile(
       contentPadding: EdgeInsets.zero,
-      leading: Icon(icon, color: AppColors.secondary),
+      leading: Icon(icon, color: palette.secondary),
       title: Text(label),
       trailing: Row(
         mainAxisSize: MainAxisSize.min,
@@ -297,7 +397,10 @@ class _DashboardModuleLine extends StatelessWidget {
             tooltip: '下移 $label',
             icon: const Icon(Icons.keyboard_arrow_down_rounded),
           ),
-          Switch.adaptive(value: visible, onChanged: onVisibilityChanged),
+          Switch.adaptive(
+            value: visible,
+            onChanged: visible && !canToggleOff ? null : onVisibilityChanged,
+          ),
         ],
       ),
     );
@@ -377,6 +480,7 @@ class _DiagnosticLine extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final palette = MagpieColors.of(context);
     final okay = status != null && status! >= 200 && status! < 300;
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 8),
@@ -388,7 +492,7 @@ class _DiagnosticLine extends StatelessWidget {
                 ? Icons.check_circle_outline_rounded
                 : Icons.info_outline_rounded,
             size: 18,
-            color: okay ? AppColors.green : AppColors.amber,
+            color: okay ? palette.green : palette.amber,
           ),
           const SizedBox(width: 9),
           Expanded(

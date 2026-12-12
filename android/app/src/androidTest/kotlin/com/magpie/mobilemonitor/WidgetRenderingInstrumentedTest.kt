@@ -191,6 +191,87 @@ class WidgetRenderingInstrumentedTest : IsolatedWidgetTest() {
         assertEquals("打开 Magpie 选择网关", removed.text(R.id.widget_detail))
     }
 
+    fun testMedium2x4OverviewShowsDualColumnRouteOrTokensAndFollowedQuotas() {
+        try {
+            val windows = JSONObject()
+                .put("a", quotaWindow("Claude", "5h", "seat-a", 15.0).put("provider", "claude"))
+                .put("b", quotaWindow("Codex", "5h", "seat-b", 76.0).put("provider", "codex"))
+                .put("x", quotaWindow("Unwatched", "5h", "seat-x", 3.0).put("provider", "other"))
+            save(snapshot().put("windows", windows))
+            saveWidgetPreferences(maxItems = 5, followed = listOf("seat-a", "seat-b"))
+
+            val active = render("overview", height = 140, width = 320)
+            assertEquals(View.VISIBLE, active.visibilityOf(R.id.widget_wide_overview))
+            assertEquals(View.VISIBLE, active.visibilityOf(R.id.widget_wide_route_stage))
+            assertEquals(View.GONE, active.visibilityOf(R.id.widget_wide_idle_box))
+            assertEquals(View.VISIBLE, active.visibilityOf(R.id.widget_wide_quota_list))
+            val wideRows = quotaRowsIn(active, R.id.widget_wide_quota_list)
+            assertEquals(listOf("Claude · 5h", "Codex · 5h"), wideRows.map { it.label() })
+            assertEquals("15%", wideRows.first().remaining())
+            assertEquals(View.VISIBLE, wideRows.first().visibilityOf(R.id.widget_quota_bar_wrap))
+            assertEquals(View.VISIBLE, wideRows.first().visibilityOf(R.id.widget_quota_bar_warn))
+
+            save(snapshot().put("windows", windows).apply { remove("route"); put("activeCount", 0) })
+            val idle = render("overview", height = 140, width = 320)
+            assertEquals(View.VISIBLE, idle.visibilityOf(R.id.widget_wide_overview))
+            assertEquals(View.GONE, idle.visibilityOf(R.id.widget_wide_route_stage))
+            assertEquals(View.VISIBLE, idle.visibilityOf(R.id.widget_wide_idle_box))
+            assertEquals(number(321), idle.text(R.id.widget_wide_tokens_value))
+
+            saveWidgetPreferences(maxItems = 5, followed = emptyList())
+            val unfollowed = render("overview", height = 140, width = 320)
+            assertEquals(View.GONE, unfollowed.visibilityOf(R.id.widget_wide_quota_list))
+            assertEquals(View.VISIBLE, unfollowed.visibilityOf(R.id.widget_wide_quota_empty))
+            assertEquals("点此关注订阅额度 →", unfollowed.text(R.id.widget_wide_quota_empty))
+        } finally {
+            store.preferences.edit().remove(WidgetStore.WIDGET_PREFERENCES_KEY).commit()
+        }
+    }
+
+    fun testLarge4x4OverviewShowsFullDashboardAndSmall2x2CollapsesToSingleFocus() {
+        try {
+            val windows = JSONObject()
+                .put("a", quotaWindow("Claude", "5h", "seat-a", 4.0).put("provider", "claude").put("resetAt", now.plusSeconds(3600).toString()))
+                .put("b", quotaWindow("Codex", "5h", "seat-b", 40.0).put("provider", "codex"))
+                .put("c", quotaWindow("Gemini", "5h", "seat-c", 60.0).put("provider", "gemini"))
+                .put("d", quotaWindow("Cursor", "月", "seat-d", 80.0).put("provider", "cursor"))
+                .put("e", quotaWindow("Qwen", "周", "seat-e", 90.0).put("provider", "qwen"))
+            save(snapshot().put("windows", windows))
+            saveWidgetPreferences(maxItems = 5, followed = listOf("seat-a", "seat-b", "seat-c", "seat-d", "seat-e"))
+
+            val largeActive = render("overview", height = 300, width = 320)
+            assertEquals(View.GONE, largeActive.visibilityOf(R.id.widget_wide_overview))
+            assertEquals(View.VISIBLE, largeActive.visibilityOf(R.id.widget_route_stage))
+            assertEquals(View.VISIBLE, largeActive.visibilityOf(R.id.widget_large_tokens_bar))
+            assertEquals(View.VISIBLE, largeActive.visibilityOf(R.id.widget_large_quota_header))
+            assertEquals(View.VISIBLE, largeActive.visibilityOf(R.id.widget_quota_list))
+            val activeRows = quotaRows(largeActive)
+            assertEquals(3, activeRows.size)
+            assertEquals(View.VISIBLE, activeRows.first().visibilityOf(R.id.widget_quota_bar_danger))
+            assertEquals(View.VISIBLE, activeRows.first().visibilityOf(R.id.widget_quota_reset))
+
+            save(snapshot().put("windows", windows).apply { remove("route"); put("activeCount", 0) })
+            val largeIdle = render("overview", height = 300, width = 320)
+            assertEquals(View.GONE, largeIdle.visibilityOf(R.id.widget_route_stage))
+            assertEquals(View.VISIBLE, largeIdle.visibilityOf(R.id.widget_large_idle_bar))
+            assertEquals(5, quotaRows(largeIdle).size)
+
+            val smallIdle = render("overview", height = 140, width = 150)
+            assertEquals(View.GONE, smallIdle.visibilityOf(R.id.widget_wide_overview))
+            assertEquals(View.GONE, smallIdle.visibilityOf(R.id.widget_large_tokens_bar))
+            assertEquals(View.VISIBLE, smallIdle.visibilityOf(R.id.widget_value))
+            assertEquals(number(321), smallIdle.text(R.id.widget_value))
+            assertEquals(View.VISIBLE, smallIdle.visibilityOf(R.id.widget_refresh_btn))
+
+            store.setRefreshing(true, now.toEpochMilli())
+            val refreshingView = render("status", height = 140, width = 320)
+            assertEquals("刷新中…", refreshingView.text(R.id.widget_time))
+            store.setRefreshing(false, now.toEpochMilli())
+        } finally {
+            store.preferences.edit().remove(WidgetStore.WIDGET_PREFERENCES_KEY).commit()
+        }
+    }
+
     private fun snapshot() = JSONObject().apply {
         put("schemaVersion", 1); put("instanceId", firstId); put("activeCount", 2)
         put("routeObservedAt", now.minusSeconds(899).toString())
@@ -210,12 +291,19 @@ class WidgetRenderingInstrumentedTest : IsolatedWidgetTest() {
         assertTrue(store.preferences.edit().putString("snapshot.$firstId", value.toString()).commit())
     }
 
-    private fun render(template: String, period: String = "today", window: String? = null, height: Int = 120, instance: String = firstId): View {
+    private fun render(
+        template: String,
+        period: String = "today",
+        window: String? = null,
+        height: Int = 120,
+        instance: String = firstId,
+        width: Int = 320,
+    ): View {
         val config = JSONObject().put("id", instance).put("template", template).put("period", period).put("window", window)
         store.preferences.edit().putString("widget.$firstWidget", config.toString()).apply()
         lateinit var view: View
         runTestOnUiThread {
-            view = MagpieWidgetProvider.viewsFor(context, firstWidget, store, height, now).apply(context, null)
+            view = MagpieWidgetProvider.viewsFor(context, firstWidget, store, height, now, width = width).apply(context, null)
         }
         return view
     }
@@ -230,8 +318,10 @@ class WidgetRenderingInstrumentedTest : IsolatedWidgetTest() {
         assertTrue(store.preferences.edit().putString(WidgetStore.WIDGET_PREFERENCES_KEY, value.toString()).commit())
     }
 
-    private fun quotaRows(root: View): List<View> {
-        val list = root.findViewById<LinearLayout>(R.id.widget_quota_list)
+    private fun quotaRows(root: View): List<View> = quotaRowsIn(root, R.id.widget_quota_list)
+
+    private fun quotaRowsIn(root: View, id: Int): List<View> {
+        val list = root.findViewById<LinearLayout>(id)
         return (0 until list.childCount).map(list::getChildAt)
     }
 

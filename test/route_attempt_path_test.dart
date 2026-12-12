@@ -1,5 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:magpie_monitor/routes/agent_visuals.dart';
 import 'package:magpie_monitor/routes/route_attempt_path.dart';
 import 'package:magpie_monitor/routes/route_feed_parser.dart';
 import 'package:magpie_monitor/routes/route_monitor_state.dart';
@@ -103,6 +104,32 @@ void main() {
       expect(tester.takeException(), isNull);
     },
   );
+
+  test('maps official Magpie agents, aliases, providers and non-red palette', () {
+    expect(normalizeAgentId('Claude Code'), 'claude');
+    expect(normalizeAgentId('claude-code'), 'claude');
+    expect(normalizeAgentId('cursor-agent'), 'cursor');
+    expect(normalizeAgentId('gemini-cli'), 'gemini');
+    expect(normalizeAgentId('hermes#work'), 'hermes');
+
+    expect(agentIconSpec('Claude Code')?.assetPath, 'assets/icons/claudecode-color.png');
+    expect(agentIconSpec('Claude Code')?.monochrome, isFalse);
+    expect(agentIconSpec('codex')?.assetPath, 'assets/icons/codex-color.png');
+    expect(agentIconSpec('Cursor CLI')?.assetPath, 'assets/icons/cursor.png');
+    expect(agentIconSpec('Cursor CLI')?.monochrome, isTrue);
+    expect(agentIconSpec('opencode')?.assetPath, 'assets/icons/opencode.png');
+    expect(agentIconSpec('agy')?.assetPath, 'assets/icons/antigravity-color.png');
+    expect(agentIconSpec('ZCode')?.assetPath, 'assets/icons/zcode.png');
+
+    expect(providerIconSpec('anthropic')?.assetPath, 'assets/icons/anthropic.png');
+    expect(providerIconSpec('plugin:agy-cpa')?.assetPath, 'assets/icons/antigravity-color.png');
+    expect(providerIconSpec('deepseek')?.assetPath, 'assets/icons/deepseek-color.png');
+
+    expect(agentRouteColor('claude'), routeAgentPalette[0]);
+    expect(agentRouteColor('codex'), routeAgentPalette[9]);
+    expect(agentRouteColor('opencode'), routeAgentPalette[2]);
+    expect(routeAgentPalette, contains(agentRouteColor('custom-internal-agent')));
+  });
 }
 
 Future<void> _show(
