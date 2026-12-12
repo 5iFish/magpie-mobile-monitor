@@ -329,47 +329,37 @@ class _SecondaryRoute extends StatelessWidget {
   final VoidCallback onTap;
 
   @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    return Material(
-      color: Colors.transparent,
+  Widget build(BuildContext context) => Padding(
+    padding: const EdgeInsets.only(bottom: 8),
+    child: Material(
+      color: Theme.of(context).colorScheme.surface,
+      borderRadius: BorderRadius.circular(16),
       child: InkWell(
         onTap: onTap,
+        borderRadius: BorderRadius.circular(16),
         child: Padding(
-          padding: const EdgeInsets.symmetric(vertical: 13, horizontal: 5),
-          child: Row(
+          padding: const EdgeInsets.all(12),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              const Icon(Icons.circle, size: 8, color: AppColors.violet),
-              const SizedBox(width: 12),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      route.current.agent,
-                      style: theme.textTheme.bodyMedium?.copyWith(
-                        fontWeight: FontWeight.w500,
-                      ),
-                    ),
-                    Text(
-                      route.current.model ?? '模型未提供',
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: theme.textTheme.bodySmall,
-                    ),
-                  ],
+              Text(
+                route.current.agent,
+                style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                  fontWeight: FontWeight.w500,
                 ),
               ),
-              Text(
-                route.current.provider?.toUpperCase() ?? '—',
-                style: theme.textTheme.bodySmall,
+              const SizedBox(height: 6),
+              RouteAttemptPath(
+                key: ValueKey(route.current.id),
+                route: route,
+                compact: true,
               ),
             ],
           ),
         ),
       ),
-    );
-  }
+    ),
+  );
 }
 
 class _TokenReading extends StatelessWidget {
@@ -493,18 +483,18 @@ class QuotaReadings extends StatelessWidget {
     if (!expanded) {
       for (final supplier in suppliers) {
         final matching = supplier.quotas.where(watched.contains).toList();
-        final reading = _strictestReading(
-          matching.isEmpty ? supplier.quotas : matching,
-        );
-        if (reading != null) {
-          summaries.add((
-            title: _quotaSupplierName(
-              supplier.quotas.first,
-              hideProviderAliases,
-            ),
-            reading: reading,
-            followed: matching.isNotEmpty,
-          ));
+        final candidates = matching.isEmpty ? supplier.quotas : matching;
+        for (final quota in candidates) {
+          for (final reading in _quotaReadings(quota)) {
+            summaries.add((
+              title: _quotaSupplierName(
+                supplier.quotas.first,
+                hideProviderAliases,
+              ),
+              reading: reading,
+              followed: matching.isNotEmpty,
+            ));
+          }
         }
       }
       summaries.sort(
@@ -603,10 +593,9 @@ class _QuotaAccountGroup {
 }
 
 class _QuotaPoolGroup {
-  _QuotaPoolGroup(this.pool, this.aside);
+  _QuotaPoolGroup(this.pool);
 
   final String pool;
-  final bool aside;
   final List<_QuotaReading> readings = [];
 }
 
@@ -630,30 +619,6 @@ List<_QuotaSupplierGroup> _quotaSuppliers(List<ProviderQuota> quotas) {
   return suppliers.values.toList();
 }
 
-_QuotaReading? _strictestReading(List<ProviderQuota> quotas) {
-  final readings = [
-    for (final quota in quotas)
-      for (final window in quota.windows) _QuotaReading(quota, window),
-  ];
-  _QuotaReading? strictest;
-  for (final reading in readings) {
-    final remaining = reading.window.remainingPercent;
-    if (remaining != null &&
-        (strictest?.window.remainingPercent == null ||
-            remaining < strictest!.window.remainingPercent!)) {
-      strictest = reading;
-    }
-  }
-  if (strictest != null) return strictest;
-  for (final reading in readings) {
-    if (reading.window.unlimited ||
-        reading.window.textOnly && reading.window.display != null) {
-      return reading;
-    }
-  }
-  return readings.firstOrNull;
-}
-
 List<_QuotaAccountGroup> _quotaAccounts(_QuotaSupplierGroup supplier) {
   final accounts = <String, _QuotaAccountGroup>{};
   for (final quota in supplier.quotas) {
@@ -666,24 +631,21 @@ List<_QuotaAccountGroup> _quotaAccounts(_QuotaSupplierGroup supplier) {
       if (account.isEmpty) identityHashCode(quota),
     ]);
     final group = accounts.putIfAbsent(id, () => _QuotaAccountGroup(id, quota));
-    for (final window in quota.windows) {
-      final pool = window.pool?.trim();
+    for (final reading in _quotaReadings(quota)) {
+      final pool = reading.window.pool?.trim();
       if (pool == null || pool.isEmpty) {
-        group.unpooled.add(_QuotaReading(quota, window));
+        group.unpooled.add(reading);
         continue;
       }
-      final aside = window.aside;
       var poolGroup = group.pools.cast<_QuotaPoolGroup?>().firstWhere(
-        (entry) => entry!.pool == pool && entry.aside == aside,
+        (entry) => entry!.pool == pool,
         orElse: () => null,
       );
       if (poolGroup == null) {
-        poolGroup = _QuotaPoolGroup(pool, aside);
+        poolGroup = _QuotaPoolGroup(pool);
         group.pools.add(poolGroup);
       }
-      // A pool groups the models visually but does not merge their readings:
-      // each model and each reported period keeps its own bar.
-      poolGroup.readings.add(_QuotaReading(quota, window));
+      poolGroup.readings.add(reading);
     }
   }
   for (final account in accounts.values) {
@@ -693,6 +655,105 @@ List<_QuotaAccountGroup> _quotaAccounts(_QuotaSupplierGroup supplier) {
     }
   }
   return accounts.values.toList();
+}
+
+List<_QuotaReading> _quotaReadings(ProviderQuota quota) {
+  final readings = <_QuotaReading>[];
+  final pooled = <String, List<_QuotaReading>>{};
+  final poolPeriods = <String, Set<String>>{};
+  final modelReadings = <(String, String), _QuotaReading>{};
+
+  for (final window in quota.windows) {
+    final pool = window.pool?.trim();
+    final reading = _QuotaReading(quota, window);
+    if (pool == null || pool.isEmpty) {
+      readings.add(reading);
+      continue;
+    }
+    final period = _quotaWindowPeriod(quota, window);
+    if (_isPoolWindow(window, pool)) {
+      pooled.putIfAbsent(pool, () => []).add(reading);
+      poolPeriods.putIfAbsent(pool, () => {}).add(period);
+      continue;
+    }
+    final key = (pool, period);
+    final previous = modelReadings[key];
+    if (previous == null || _compareQuotaReadings(reading, previous) < 0) {
+      modelReadings[key] = reading;
+    }
+  }
+
+  for (final poolReadings in pooled.values) {
+    readings.addAll(poolReadings);
+  }
+  for (final entry in modelReadings.entries) {
+    final pool = entry.key.$1;
+    final period = entry.key.$2;
+    if (poolPeriods[pool]?.contains(period) != true) {
+      readings.add(entry.value);
+    }
+  }
+  return readings;
+}
+
+bool _isPoolWindow(QuotaWindow window, String pool) {
+  final prefix = '$pool · ';
+  return window.name.startsWith(prefix) ||
+      window.aside && _quotaWindowPeriodLabel(window.name) != null;
+}
+
+String _quotaWindowPeriod(ProviderQuota quota, QuotaWindow window) {
+  final label = _poolWindowLabel(window);
+  final named = _quotaWindowPeriodLabel(label);
+  if (named != null) return named;
+  final readAt = quota.readAt ?? quota.asOf;
+  final resetAt = window.resetAt;
+  if (readAt != null && resetAt != null) {
+    final remaining = resetAt.difference(readAt);
+    if (remaining > Duration.zero && remaining <= const Duration(days: 1)) {
+      return '5h';
+    }
+    if (remaining > const Duration(days: 1) &&
+        remaining <= const Duration(days: 14)) {
+      return '7d';
+    }
+    if (remaining > const Duration(days: 14) &&
+        remaining <= const Duration(days: 45)) {
+      return '30d';
+    }
+    if (remaining > const Duration(days: 45) &&
+        remaining <= const Duration(days: 100)) {
+      return '90d';
+    }
+  }
+  return 'other';
+}
+
+String? _quotaWindowPeriodLabel(String label) {
+  final hours = RegExp(
+    r'\b(\d+)\s*(?:hours?|hrs?|h)\b',
+    caseSensitive: false,
+  ).firstMatch(label);
+  if (hours != null) return '${hours.group(1)}h';
+  final days = RegExp(
+    r'\b(\d+)\s*(?:days?|d)\b',
+    caseSensitive: false,
+  ).firstMatch(label);
+  if (days != null) return '${days.group(1)}d';
+  final weeks = RegExp(
+    r'\b(\d+)\s*(?:weeks?|w)\b',
+    caseSensitive: false,
+  ).firstMatch(label);
+  if (weeks != null) return '${int.parse(weeks.group(1)!) * 7}d';
+  final months = RegExp(
+    r'\b(\d+)\s*(?:months?|mo)\b',
+    caseSensitive: false,
+  ).firstMatch(label);
+  if (months != null) return '${int.parse(months.group(1)!) * 30}d';
+  if (RegExp(r'\b(?:weekly|week)\b', caseSensitive: false).hasMatch(label)) {
+    return '7d';
+  }
+  return null;
 }
 
 String _poolWindowLabel(QuotaWindow window) {
@@ -766,14 +827,12 @@ class _QuotaSupplierCard extends StatelessWidget {
             ),
             _AccountQuotaObservation(account.quota),
             for (final pool in account.pools) ...[
-              _QuotaGroupHeading(
-                [pool.pool, if (pool.aside) '补充额度'].join(' · '),
-                level: 2,
-              ),
+              _QuotaGroupHeading(pool.pool, level: 2),
               for (final entry in pool.readings)
                 _QuotaDetailLine(
                   window: entry.window,
                   title: _poolWindowLabel(entry.window),
+                  showAside: entry.window.aside,
                 ),
             ],
             for (final entry in account.unpooled)

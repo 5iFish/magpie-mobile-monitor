@@ -6,6 +6,7 @@ import 'package:magpie_monitor/app_theme.dart';
 import 'package:magpie_monitor/connections/remote_instance.dart';
 import 'package:magpie_monitor/monitor/monitor_page.dart';
 import 'package:magpie_monitor/monitor/dashboard_preferences.dart';
+import 'package:magpie_monitor/routes/route_attempt_path.dart';
 import 'package:magpie_monitor/routes/route_feed_parser.dart';
 import 'package:magpie_monitor/routes/route_monitor_state.dart';
 import 'package:magpie_monitor/usage/usage_models.dart';
@@ -342,7 +343,76 @@ void main() {
   );
 
   testWidgets(
-    'shows one strictest supplier reading and identifies its account',
+    'shows compact route paths for additional active homepage cards',
+    (tester) async {
+      tester.view.physicalSize = const Size(400, 1000);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      final routeState = RouteMonitorState.empty()
+          .applyMessage(
+            RouteChanged(
+              cursor: 'home:1',
+              kind: 'attempt_started',
+              active: 1,
+              route: _route(
+                id: 'r1',
+                agent: 'Claude Code',
+                provider: 'claude',
+                model: 'claude-sonnet',
+                phase: 'attempt',
+                attempt: 1,
+              ),
+            ),
+            observedAt: now,
+          )
+          .applyMessage(
+            RouteChanged(
+              cursor: 'home:2',
+              kind: 'attempt_started',
+              active: 2,
+              route: _route(
+                id: 'r2',
+                agent: 'Codex',
+                provider: 'openai',
+                model: 'gpt-5',
+                phase: 'attempt',
+                attempt: 1,
+              ),
+            ),
+            observedAt: now,
+          );
+      await tester.pumpWidget(
+        MaterialApp(
+          home: MonitorPage(
+            instance: instance,
+            routeState: routeState,
+            summary: null,
+            quotas: const [],
+            quotaObservedAt: null,
+            isSynchronizing: false,
+            isStale: false,
+            lastUpdatedAt: now,
+            onRefresh: () async {},
+            onRouteSelected: (_) {},
+            onAddGateway: () {},
+          ),
+        ),
+      );
+
+      await tester.pump();
+      final paths = tester
+          .widgetList<RouteAttemptPath>(find.byType(RouteAttemptPath))
+          .toList();
+      expect(paths, hasLength(2));
+      expect(paths.where((path) => path.compact), hasLength(1));
+      expect(find.byKey(const ValueKey('route-bird')), findsNWidgets(2));
+      expect(find.text('Codex'), findsOneWidget);
+    },
+  );
+
+  testWidgets(
+    'shows each shared pool window and one strictest model fallback per account',
     (tester) async {
       final firstAccount = _agyQuotaFixture();
       final secondAccount = ProviderQuota.fromJson({
@@ -375,17 +445,20 @@ void main() {
         ),
       );
 
-      expect(find.text('agy-cpa'), findsOneWidget);
+      expect(find.text('agy-cpa'), findsNWidgets(7));
       expect(find.text('2%'), findsOneWidget);
+      expect(find.text('80%'), findsNWidgets(2));
+      expect(find.text('70%'), findsNWidgets(4));
       expect(find.textContaining('Gemini model 01'), findsOneWidget);
-      expect(find.textContaining('账号已隐藏'), findsOneWidget);
+      expect(find.textContaining('Gemini model 18'), findsNothing);
+      expect(find.textContaining('账号已隐藏'), findsNWidgets(7));
       expect(find.textContaining('first@example.invalid'), findsNothing);
       expect(find.textContaining('second@example.invalid'), findsNothing);
     },
   );
 
   testWidgets(
-    'shows one bar for every model and every shared time window per account',
+    'shows shared Agy pool windows instead of duplicate model windows',
     (tester) async {
       tester.view.physicalSize = const Size(1200, 2800);
       tester.view.devicePixelRatio = 1;
@@ -423,17 +496,76 @@ void main() {
         ),
       );
 
-      expect(find.textContaining('5 hours'), findsWidgets);
-      expect(find.textContaining('7 days'), findsWidgets);
-      expect(find.text('Gemini model 18'), findsOneWidget);
-      expect(find.text('4%'), findsOneWidget);
-      expect(find.text('Gemini model 1'), findsOneWidget);
-      expect(find.text('80%'), findsNWidgets(20));
-      expect(find.byType(LinearProgressIndicator), findsNWidgets(25));
-      expect(find.textContaining('补充额度'), findsOneWidget);
+      expect(find.text('5 hours'), findsNWidgets(3));
+      expect(find.text('7 days'), findsNWidgets(3));
+      expect(find.text('Gemini model 18'), findsNothing);
+      expect(find.text('Gemini model 02'), findsOneWidget);
+      expect(find.text('4%'), findsNothing);
+      expect(find.text('80%'), findsNWidgets(3));
+      expect(find.text('70%'), findsNWidgets(4));
+      expect(find.text('Claude & GPT'), findsOneWidget);
+      expect(find.text('Claude & GPT-OSS'), findsOneWidget);
+      expect(find.byType(LinearProgressIndicator), findsNWidgets(7));
+      expect(find.textContaining('补充额度'), findsNWidgets(6));
       expect(find.text('账号已隐藏'), findsNWidgets(2));
       expect(find.textContaining('first@example.invalid'), findsNothing);
       expect(find.textContaining('second@example.invalid'), findsNothing);
+    },
+  );
+
+  testWidgets(
+    'shows one model fallback for each pool period without a shared window',
+    (tester) async {
+      final quota = ProviderQuota.fromJson({
+        'provider': 'agy-cpa',
+        'name': 'agy-cpa',
+        'user': 'first@example.invalid',
+        'readAt': '2026-12-11T12:00:00Z',
+        'windows': [
+          _liveQuotaWindow(
+            'Gemini model Alpha',
+            pool: 'Gemini',
+            remaining: 80,
+            resetsAt: '2026-12-11T18:00:00Z',
+          ),
+          _liveQuotaWindow(
+            'Gemini model Beta',
+            pool: 'Gemini',
+            remaining: 12,
+            resetsAt: '2026-12-11T18:00:00Z',
+          ),
+          _liveQuotaWindow(
+            'Gemini · 7 days',
+            pool: 'Gemini',
+            remaining: 65,
+            resetsAt: '2026-12-16T12:00:00Z',
+            aside: true,
+          ),
+        ],
+      });
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: ListView(
+              children: [
+                QuotaReadings(
+                  quotas: [quota],
+                  observedAt: DateTime.utc(2026, 12, 11),
+                  isStale: false,
+                  expanded: true,
+                ),
+              ],
+            ),
+          ),
+        ),
+      );
+
+      expect(find.text('Gemini model Alpha'), findsNothing);
+      expect(find.text('Gemini model Beta'), findsOneWidget);
+      expect(find.text('Gemini · 7 days'), findsNothing);
+      expect(find.text('12%'), findsOneWidget);
+      expect(find.text('65%'), findsOneWidget);
+      expect(find.byType(LinearProgressIndicator), findsNWidgets(2));
     },
   );
 
@@ -596,14 +728,14 @@ ProviderQuota _agyQuotaFixture() {
   );
   windows.addAll([
     _liveQuotaWindow(
-      '5 hours',
+      'Gemini · 5 hours',
       pool: 'Gemini',
       remaining: 80,
       resetsAt: '2026-12-11T18:00:00Z',
       aside: true,
     ),
     _liveQuotaWindow(
-      '7 days',
+      'Gemini · 7 days',
       pool: 'Gemini',
       remaining: 80,
       resetsAt: '2026-12-16T12:00:00Z',
@@ -611,17 +743,19 @@ ProviderQuota _agyQuotaFixture() {
     ),
     for (final pool in ['Claude & GPT', 'Claude & GPT-OSS'])
       _liveQuotaWindow(
-        '5 hours',
+        '$pool · 5 hours',
         pool: pool,
         remaining: 70,
         resetsAt: '2026-12-11T18:00:00Z',
+        aside: true,
       ),
     for (final pool in ['Claude & GPT', 'Claude & GPT-OSS'])
       _liveQuotaWindow(
-        '7 days',
+        '$pool · 7 days',
         pool: pool,
         remaining: 70,
         resetsAt: '2026-12-16T12:00:00Z',
+        aside: true,
       ),
   ]);
   assert(windows.length == 24);
