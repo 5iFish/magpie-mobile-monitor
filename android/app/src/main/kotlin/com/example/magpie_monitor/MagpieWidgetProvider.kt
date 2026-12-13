@@ -9,11 +9,13 @@ import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import android.os.SystemClock
 import android.text.SpannableStringBuilder
 import android.text.Spanned
 import android.text.style.ForegroundColorSpan
+import android.util.TypedValue
 import android.view.View
 import android.widget.RemoteViews
 import androidx.work.*
@@ -32,6 +34,26 @@ internal enum class WidgetSizeTier(val code: String) {
     SMALL("small"),
     MEDIUM("medium"),
     LARGE("large"),
+}
+
+internal fun widgetAxisDp(portrait: Boolean, minVal: Int, maxVal: Int, isWidth: Boolean): Int {
+    // Android AppWidgetManager stores portrait dimensions in (MIN_WIDTH, MAX_HEIGHT)
+    // and landscape dimensions in (MAX_WIDTH, MIN_HEIGHT).
+    val primary = if (isWidth) {
+        if (portrait) minVal else maxVal
+    } else {
+        if (portrait) maxVal else minVal
+    }
+    val fallback = if (isWidth) {
+        if (portrait) maxVal else minVal
+    } else {
+        if (portrait) minVal else maxVal
+    }
+    return when {
+        primary > 0 -> primary
+        fallback > 0 -> fallback
+        else -> 0
+    }
 }
 
 internal fun widgetSizeTier(widthDp: Int, heightDp: Int): WidgetSizeTier = when {
@@ -154,6 +176,18 @@ open class MagpieWidgetProvider : AppWidgetProvider() {
             } else {
                 view.setInt(R.id.widget_root, "setBackgroundResource", R.drawable.widget_background)
                 view.setViewVisibility(R.id.widget_background_layer, View.GONE)
+            }
+            for (panelId in listOf(R.id.widget_large_tokens_bar, R.id.widget_large_idle_bar, R.id.widget_wide_quota_empty)) {
+                if (foregroundColor != null) {
+                    view.setInt(
+                        panelId,
+                        "setBackgroundResource",
+                        if (foregroundColor == 0xFF000000.toInt()) R.drawable.widget_panel_bg_on_light
+                        else R.drawable.widget_panel_bg_on_dark,
+                    )
+                } else {
+                    view.setInt(panelId, "setBackgroundResource", R.drawable.widget_panel_bg)
+                }
             }
             val id = config.optString("id")
             val requestedKind = config.optString("template", store.defaultTemplateFor(widget))
@@ -296,7 +330,8 @@ open class MagpieWidgetProvider : AppWidgetProvider() {
             val side = ((if (tier == WidgetSizeTier.SMALL) 12 else 14) * density).toInt()
             val inset = when {
                 kind == "routes" && activeRoute && height < 150 -> (6 * density).toInt()
-                wideOverviewMode || largeOverviewMode -> (8 * density).toInt()
+                wideOverviewMode -> (8 * density).toInt()
+                largeOverviewMode -> ((if (height >= 360) 12 else 8) * density).toInt()
                 followedQuotaMode && height < 150 -> (6 * density).toInt()
                 else -> side
             }
@@ -388,6 +423,28 @@ open class MagpieWidgetProvider : AppWidgetProvider() {
             // 2) Single-focus value & Route stage (shared by routes template & 4x4 overview)
             val showMainStage = !wideOverviewMode && ((kind == "routes" && activeRoute) || (largeOverviewMode && activeRoute))
             view.setViewVisibility(R.id.widget_route_stage, if (showMainStage) View.VISIBLE else View.GONE)
+            if (showMainStage) {
+                val contentWidthDp = (width - if (tier == WidgetSizeTier.SMALL) 24 else 28).coerceAtLeast(80)
+                val canvasHeightDp = widgetRouteCanvasHeightDp(
+                    widthDp = contentWidthDp,
+                    heightDp = height,
+                    largeOverview = largeOverviewMode,
+                    showStations = showStations,
+                )
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                    view.setViewLayoutHeight(R.id.widget_route_canvas, canvasHeightDp.toFloat(), TypedValue.COMPLEX_UNIT_DIP)
+                }
+            }
+            if (wideOverviewMode && activeRoute && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                val leftWidthDp = (((width - 28 - 11).coerceAtLeast(100)) * 0.4f).roundToInt()
+                val wideCanvasHeightDp = widgetRouteCanvasHeightDp(
+                    widthDp = leftWidthDp,
+                    heightDp = height,
+                    largeOverview = false,
+                    showStations = true,
+                ).coerceIn(36, 56)
+                view.setViewLayoutHeight(R.id.widget_wide_route_canvas, wideCanvasHeightDp.toFloat(), TypedValue.COMPLEX_UNIT_DIP)
+            }
             view.setViewVisibility(R.id.widget_flight, if (showMainStage && fly) View.VISIBLE else View.GONE)
             view.setViewVisibility(R.id.widget_flight_still, if (showMainStage && !fly) View.VISIBLE else View.GONE)
             view.setViewVisibility(R.id.widget_route_labels, if (showMainStage && (showStations || largeOverviewMode)) View.VISIBLE else View.GONE)
@@ -411,6 +468,23 @@ open class MagpieWidgetProvider : AppWidgetProvider() {
             )
 
             // 3) 4x4 Large overview panels (idle banner + token summary + quota heading)
+            val distributeLargeVerticalSpace = largeOverviewMode && height >= 360
+            view.setViewVisibility(
+                R.id.widget_large_spacer_top,
+                if (distributeLargeVerticalSpace) View.VISIBLE else View.GONE,
+            )
+            view.setViewVisibility(
+                R.id.widget_large_spacer_mid,
+                if (distributeLargeVerticalSpace) View.VISIBLE else View.GONE,
+            )
+            view.setViewVisibility(
+                R.id.widget_large_spacer_quota,
+                if (distributeLargeVerticalSpace) View.VISIBLE else View.GONE,
+            )
+            view.setViewVisibility(
+                R.id.widget_large_spacer_bottom,
+                if (distributeLargeVerticalSpace) View.VISIBLE else View.GONE,
+            )
             view.setViewVisibility(R.id.widget_large_idle_bar, if (largeOverviewMode && !activeRoute) View.VISIBLE else View.GONE)
             if (largeOverviewMode && !activeRoute) {
                 view.setTextViewText(
@@ -429,7 +503,26 @@ open class MagpieWidgetProvider : AppWidgetProvider() {
             // 4) Vertical quota list (used by quota template AND 4x4 overview)
             if (followedQuotaMode || largeOverviewMode) {
                 val capacity = if (largeOverviewMode) {
-                    minOf(userMaxQuota, widgetOverviewQuotaCapacity(WidgetSizeTier.LARGE, activeRoute, height, fontScale, compactQuota))
+                    val contentWidthDp = (width - 28).coerceAtLeast(80)
+                    val routeStageDp = if (activeRoute) {
+                        widgetRouteCanvasHeightDp(
+                            widthDp = contentWidthDp,
+                            heightDp = height,
+                            largeOverview = true,
+                            showStations = true,
+                        )
+                    } else 0
+                    minOf(
+                        userMaxQuota,
+                        widgetOverviewQuotaCapacity(
+                            WidgetSizeTier.LARGE,
+                            activeRoute,
+                            height,
+                            fontScale,
+                            compactQuota,
+                            routeCanvasDp = routeStageDp,
+                        ),
+                    )
                 } else {
                     minOf(userMaxQuota, widgetQuotaItemCapacity(height, fontScale, compactQuota))
                 }
@@ -514,6 +607,11 @@ open class MagpieWidgetProvider : AppWidgetProvider() {
             widgetTextViews.forEach { (viewId, defaultColor) ->
                 view.setTextColor(viewId, foregroundColor ?: context.getColor(defaultColor))
             }
+            view.setInt(
+                R.id.widget_refresh_btn,
+                "setColorFilter",
+                foregroundColor ?: context.getColor(R.color.widget_muted),
+            )
             return view
         }
 
@@ -735,12 +833,33 @@ internal fun widgetQuotaItemCapacity(height: Int, fontScale: Float = 1f, compact
     return ((height - insets - header - footer) / widgetQuotaRowHeight(scale, compact)).coerceIn(1, 5)
 }
 
+internal fun widgetRouteCanvasHeightDp(
+    widthDp: Int,
+    heightDp: Int,
+    largeOverview: Boolean,
+    showStations: Boolean,
+): Int {
+    // widget_route_path viewport is 300x84 (aspect 0.28). Bounding height tightly to width
+    // prevents fitCenter from introducing giant empty vertical bands in narrow-tall cells.
+    val aspectHeight = (widthDp.coerceAtLeast(80) * 84f / 300f).roundToInt()
+    return if (largeOverview) {
+        val maxForCard = ((heightDp - 190).coerceAtLeast(48)).coerceAtMost(72)
+        aspectHeight.coerceIn(48, maxForCard)
+    } else {
+        val reserved = if (showStations) 56 else 36
+        val available = (heightDp - reserved).coerceAtLeast(36)
+        val ideal = aspectHeight.coerceIn(40, 88)
+        minOf(ideal, available)
+    }
+}
+
 internal fun widgetOverviewQuotaCapacity(
     tier: WidgetSizeTier,
     activeRoute: Boolean,
     height: Int,
     fontScale: Float = 1f,
     compact: Boolean = false,
+    routeCanvasDp: Int = 68,
 ): Int {
     val scale = fontScale.coerceAtLeast(1f)
     return when (tier) {
@@ -750,7 +869,11 @@ internal fun widgetOverviewQuotaCapacity(
             ((height - fixed) / widgetQuotaRowHeight(scale, compact = true)).coerceIn(1, 3)
         }
         WidgetSizeTier.LARGE -> {
-            val fixed = if (activeRoute) 102 + ceil(96 * scale).toInt() else 87 + ceil(75 * scale).toInt()
+            val fixed = if (activeRoute) {
+                30 + routeCanvasDp + ceil(96 * scale).toInt()
+            } else {
+                87 + ceil(75 * scale).toInt()
+            }
             ((height - fixed) / widgetQuotaRowHeight(scale, compact)).coerceIn(1, 5)
         }
     }

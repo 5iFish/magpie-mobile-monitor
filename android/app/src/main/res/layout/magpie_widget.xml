@@ -79,14 +79,13 @@
             <LinearLayout
                 android:id="@+id/widget_wide_route_stage"
                 android:layout_width="match_parent"
-                android:layout_height="0dp"
-                android:layout_weight="1"
+                android:layout_height="wrap_content"
                 android:orientation="vertical"
                 android:visibility="gone">
                 <FrameLayout
+                    android:id="@+id/widget_wide_route_canvas"
                     android:layout_width="match_parent"
-                    android:layout_height="0dp"
-                    android:layout_weight="1">
+                    android:layout_height="48dp">
                     <ProgressBar
                         android:id="@+id/widget_wide_flight"
                         android:layout_width="match_parent"
@@ -265,18 +264,27 @@
         android:textColor="@color/widget_ink"
         android:textSize="26sp" />
 
+    <!-- 4x4 Overview flexible spacer before route stage -->
+    <ImageView
+        android:id="@+id/widget_large_spacer_top"
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:layout_weight="0.4"
+        android:importantForAccessibility="no"
+        android:visibility="gone" />
+
     <!-- Active route stage (shared by routes template & 4x4 overview) -->
     <LinearLayout
         android:id="@+id/widget_route_stage"
         android:layout_width="match_parent"
-        android:layout_height="0dp"
-        android:layout_weight="1"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="4dp"
         android:orientation="vertical"
         android:visibility="gone">
         <FrameLayout
+            android:id="@+id/widget_route_canvas"
             android:layout_width="match_parent"
-            android:layout_height="0dp"
-            android:layout_weight="1">
+            android:layout_height="68dp">
             <!-- The launcher starts and stops this Animatable locally, without polling the gateway. -->
             <ProgressBar
                 android:id="@+id/widget_flight"
@@ -397,6 +405,15 @@
             android:visibility="gone" />
     </LinearLayout>
 
+    <!-- 4x4 Overview flexible spacer before token bar -->
+    <ImageView
+        android:id="@+id/widget_large_spacer_mid"
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:layout_weight="0.6"
+        android:importantForAccessibility="no"
+        android:visibility="gone" />
+
     <!-- 4x4 Overview Token summary panel -->
     <LinearLayout
         android:id="@+id/widget_large_tokens_bar"
@@ -444,6 +461,15 @@
             android:textSize="11sp" />
     </LinearLayout>
 
+    <!-- 4x4 Overview flexible spacer before quota section -->
+    <ImageView
+        android:id="@+id/widget_large_spacer_quota"
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:layout_weight="0.6"
+        android:importantForAccessibility="no"
+        android:visibility="gone" />
+
     <!-- 4x4 Overview quota section heading -->
     <LinearLayout
         android:id="@+id/widget_large_quota_header"
@@ -486,6 +512,15 @@
         android:maxLines="2"
         android:textColor="@color/widget_muted"
         android:textSize="12sp"
+        android:visibility="gone" />
+
+    <!-- 4x4 Overview flexible spacer pushing footer to bottom -->
+    <ImageView
+        android:id="@+id/widget_large_spacer_bottom"
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:layout_weight="1"
+        android:importantForAccessibility="no"
         android:visibility="gone" />
 
     <!-- Footer timestamp -->

@@ -331,4 +331,96 @@ void main() {
       }
     }
   });
+
+  test(
+    'stock magpie response without zone/since/until renders clean offset range and bucket labels',
+    () {
+      final today = UsageTrend.fromJson({
+        'period': 'today',
+        'bucket': 'hour',
+        'calls': 12,
+        'input': 100,
+        'output': 50,
+        'cache_read': 0,
+        'cache_write': 0,
+        'series': [
+          {'time': '2026-12-13T00:00:00+08:00', 'label': '00', 'by': {}},
+          {'time': '2026-12-13T01:00:00+08:00', 'label': '01', 'by': {}},
+          {'time': '2026-12-13T23:00:00+08:00', 'label': '23', 'by': {}},
+        ],
+        'by': {},
+      });
+      expect(today.hasBounds, isFalse);
+      expect(today.zoneLabel, isEmpty);
+      expect(today.rangeLabel, '统计范围 2026-12-13 00:00 — 23:00（UTC+8）');
+      expect(today.rangeLabel, isNot(contains('旧网关')));
+      expect(today.pointLabel(today.series[1]), '2026-12-13 01:00 UTC+8');
+      expect(today.pointLabel(today.series[1]), isNot(contains('未提供')));
+      expect(today.tick(today.series[1]), '01:00');
+
+      final shifted = UsageTrend.fromJson({
+        'period': 'today',
+        'bucket': 'hour',
+        'calls': 4,
+        'input': 40,
+        'output': 20,
+        'cache_read': 0,
+        'cache_write': 0,
+        'series': [
+          {'time': '2026-12-13T00:00:00+04:00', 'label': '04', 'by': {}},
+          {'time': '2026-12-13T23:00:00+04:00', 'label': '03', 'by': {}},
+        ],
+        'by': {},
+      });
+      expect(shifted.zoneLabel, 'UTC+8 · 日界线 04:00');
+      expect(
+        shifted.rangeLabel,
+        '统计范围 2026-12-13 04:00 — 2026-12-14 03:00（UTC+8）',
+      );
+      expect(shifted.pointLabel(shifted.series.first), '2026-12-13 04:00 UTC+8');
+
+      final rolling = UsageTrend.fromJson({
+        'period': 'last:24h',
+        'bucket': 'hour',
+        'calls': 5,
+        'input': 50,
+        'output': 25,
+        'cache_read': 0,
+        'cache_write': 0,
+        'series': [
+          {'time': '2026-12-12T06:15:30Z', 'label': '06', 'by': {}},
+          {'time': '2026-12-13T06:15:30Z', 'label': '06', 'by': {}},
+        ],
+        'by': {},
+      });
+      expect(rolling.zoneLabel, isEmpty);
+      expect(
+        rolling.rangeLabel,
+        '滚动 24 小时 2026-12-12 06:15 — 2026-12-13 06:15（UTC）',
+      );
+      expect(
+        rolling.pointLabel(rolling.series.first),
+        '2026-12-12 06:15:30 UTC',
+      );
+
+      final week = UsageTrend.fromJson({
+        'period': '7d',
+        'bucket': 'day',
+        'calls': 9,
+        'input': 90,
+        'output': 45,
+        'cache_read': 0,
+        'cache_write': 0,
+        'series': [
+          {'time': '2026-12-07T00:00:00+08:00', 'label': 'Dec 7', 'by': {}},
+          {'time': '2026-12-13T00:00:00+08:00', 'label': 'Dec 13', 'by': {}},
+        ],
+        'by': {},
+      });
+      expect(week.zoneLabel, isEmpty);
+      expect(week.rangeLabel, '统计范围 2026-12-07 — 2026-12-13（UTC+8）');
+      expect(week.tick(week.series.first), '12/7');
+      expect(week.pointLabel(week.series.first), '2026-12-07 UTC+8');
+    },
+  );
 }

@@ -332,10 +332,15 @@ class _UsageTrendCardState extends State<UsageTrendCard> {
                   ),
                 ],
               ),
-            if (trend != null) ...[
+            if (trend != null &&
+                (trend.zoneLabel.isNotEmpty ||
+                    trend.rangeLabel.isNotEmpty ||
+                    trend.day.isNotEmpty)) ...[
               const SizedBox(height: 6),
-              Text(trend.zoneLabel, style: theme.textTheme.bodySmall),
-              Text(trend.rangeLabel, style: theme.textTheme.bodySmall),
+              if (trend.zoneLabel.isNotEmpty)
+                Text(trend.zoneLabel, style: theme.textTheme.bodySmall),
+              if (trend.rangeLabel.isNotEmpty)
+                Text(trend.rangeLabel, style: theme.textTheme.bodySmall),
               if (trend.day.isNotEmpty)
                 Text(
                   '统计明细仅 ${trend.day}，图表保留整个周期',
@@ -726,7 +731,11 @@ class _UsageTrendCardState extends State<UsageTrendCard> {
             itemCount: trend.series.length + 1,
             itemBuilder: (_, index) => index == 0
                 ? Text(
-                    '时间桶明细 · ${widget.metric.label}\n${trend.zoneLabel}\n${trend.rangeLabel}',
+                    [
+                      '时间桶明细 · ${widget.metric.label}',
+                      if (trend.zoneLabel.isNotEmpty) trend.zoneLabel,
+                      if (trend.rangeLabel.isNotEmpty) trend.rangeLabel,
+                    ].join('\n'),
                   )
                 : ExpansionTile(
                     title: Text(trend.pointLabel(trend.series[index - 1])),

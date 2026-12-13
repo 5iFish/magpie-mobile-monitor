@@ -115,13 +115,86 @@ void main() {
 
     await tester.tap(find.text('保存卡片'));
     await tester.pumpAndSettle();
+    expect(find.text('编辑桌面显示'), findsNothing);
     expect(bridge.saved.single.widgetId, 41);
     expect(bridge.saved.single.backgroundColor, '#F5F2FF');
     expect(bridge.saved.single.backgroundAlpha, selectedOpacity);
     final untouched = bridge.bindings.singleWhere((item) => item.widgetId == 42);
     expect(untouched.backgroundColor, isNull);
     expect(untouched.backgroundAlpha, 1);
+
+    // Reopening the editor restores the saved background color and opacity.
+    await tester.tap(find.byTooltip('编辑桌面卡片 1'));
+    await tester.pumpAndSettle();
+    await tester.scrollUntilVisible(
+      find.byType(Slider),
+      260,
+      scrollable: _editorScrollable(),
+    );
+    await tester.pumpAndSettle();
+    final reopenedLight = tester.widget<ChoiceChip>(
+      find.ancestor(of: find.text('浅色'), matching: find.byType(ChoiceChip)),
+    );
+    expect(reopenedLight.selected, isTrue);
+    final reopenedSlider = tester.widget<Slider>(find.byType(Slider));
+    expect(reopenedSlider.value, closeTo(selectedOpacity, 0.001));
+    expect(find.text('${(selectedOpacity * 100).round()}%'), findsOneWidget);
   });
+
+  testWidgets(
+    'editor saves opacity cleanly even while an earlier preview call is still pending',
+    (tester) async {
+      _setViewport(tester, const Size(390, 844));
+      final bridge = _FakeWidgetBridge([
+        _binding(55, template: 'overview', widthDp: 225, heightDp: 520, sizeTier: 'large'),
+      ]);
+      final follows = ValueNotifier(const QuotaFollowPreferences());
+      addTearDown(follows.dispose);
+
+      await tester.pumpWidget(
+        _managementApp(
+          controller: _FakeMonitorController(instances: [homeGateway]),
+          follows: follows,
+          bridge: bridge,
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('编辑桌面卡片 1'));
+      await tester.pumpAndSettle();
+      expect(bridge.previewHeights.last, 520);
+
+      await tester.scrollUntilVisible(
+        find.byType(Slider),
+        280,
+        scrollable: _editorScrollable(),
+      );
+      await tester.pumpAndSettle();
+
+      final pendingPreview = Completer<Uint8List?>();
+      bridge.delayedPreview = pendingPreview;
+      final skyChip = find.ancestor(
+        of: find.text('天空蓝'),
+        matching: find.byType(ChoiceChip),
+      );
+      tester.widget<ChoiceChip>(skyChip).onSelected!(true);
+      await tester.pump();
+
+      final slider = tester.widget<Slider>(find.byType(Slider));
+      slider.onChanged!(0.80);
+      await tester.pump();
+      expect(find.text('80%'), findsOneWidget);
+
+      await tester.tap(find.byKey(const ValueKey('widget-editor-save-button')));
+      await tester.pumpAndSettle();
+
+      expect(find.text('编辑桌面显示'), findsNothing);
+      expect(bridge.saved.single.widgetId, 55);
+      expect(bridge.saved.single.backgroundColor, '#D7ECFF');
+      expect(bridge.saved.single.backgroundAlpha, closeTo(0.80, 0.001));
+      pendingPreview.complete(_previewPng);
+      await tester.pump();
+    },
+  );
 
   testWidgets(
     'quota editor keeps its same-gateway legacy window and saves only that host ID',
@@ -548,6 +621,7 @@ class _FakeWidgetBridge extends WidgetBridge {
   final List<WidgetBinding> saved = [];
   final List<WidgetBinding> previewed = [];
   final List<int> previewWidths = [];
+  final List<int?> previewHeights = [];
   bool liveSyncEnabled = false;
   int refreshTriggers = 0;
 
@@ -593,6 +667,7 @@ class _FakeWidgetBridge extends WidgetBridge {
   }) {
     previewed.add(binding);
     previewWidths.add(widthDp);
+    previewHeights.add(heightDp);
     final deferred = delayedPreview;
     if (deferred != null) {
       delayedPreview = null;

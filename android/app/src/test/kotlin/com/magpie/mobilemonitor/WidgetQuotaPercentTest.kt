@@ -33,4 +33,50 @@ class WidgetQuotaPercentTest {
         assertEquals("1.28M", formatWidgetTokens(1_280_000L))
         assertEquals("12.3M", formatWidgetTokens(12_300_000L))
     }
+
+    @Test fun routeCanvasHeightStaysProportionalAndAvoidsTallCellWhitespace() {
+        // Portrait narrow-tall 4x4 cell (e.g. 225dp x 520dp, content width 197dp):
+        // canvas height tracks the 300:84 route vector ratio instead of consuming leftover height.
+        val narrowTall = widgetRouteCanvasHeightDp(
+            widthDp = 197,
+            heightDp = 520,
+            largeOverview = true,
+            showStations = true,
+        )
+        assertEquals(55, narrowTall)
+
+        // Standard 4x4 cell (320dp x 300dp, content width 292dp):
+        val standardLarge = widgetRouteCanvasHeightDp(
+            widthDp = 292,
+            heightDp = 300,
+            largeOverview = true,
+            showStations = true,
+        )
+        assertEquals(72, standardLarge)
+
+        // Wide 4x4 cell caps cleanly at 72dp.
+        val wideLarge = widgetRouteCanvasHeightDp(
+            widthDp = 380,
+            heightDp = 340,
+            largeOverview = true,
+            showStations = true,
+        )
+        assertEquals(72, wideLarge)
+
+        // Compact routes card fits within host height without clipping.
+        val smallRoute = widgetRouteCanvasHeightDp(
+            widthDp = 126,
+            heightDp = 78,
+            largeOverview = false,
+            showStations = false,
+        )
+        assertEquals(40, smallRoute)
+
+        // Portrait reads MIN_WIDTH and MAX_HEIGHT; landscape reads MAX_WIDTH and MIN_HEIGHT.
+        assertEquals(225, widgetAxisDp(portrait = true, minVal = 225, maxVal = 400, isWidth = true))
+        assertEquals(520, widgetAxisDp(portrait = true, minVal = 250, maxVal = 520, isWidth = false))
+        assertEquals(400, widgetAxisDp(portrait = false, minVal = 225, maxVal = 400, isWidth = true))
+        assertEquals(250, widgetAxisDp(portrait = false, minVal = 250, maxVal = 520, isWidth = false))
+        assertEquals(250, widgetAxisDp(portrait = true, minVal = 250, maxVal = 0, isWidth = false))
+    }
 }

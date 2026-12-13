@@ -111,10 +111,15 @@ internal class WidgetStore(
     }
 
     fun widthDp(widget: Int): Int {
-        val measured = runCatching {
+        val options = runCatching {
             AppWidgetManager.getInstance(context).getAppWidgetOptions(widget)
-                .getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH, 0)
-        }.getOrDefault(0)
+        }.getOrNull()
+        val measured = widgetAxisDp(
+            portrait = context.resources.configuration.orientation != android.content.res.Configuration.ORIENTATION_LANDSCAPE,
+            minVal = options?.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH, 0) ?: 0,
+            maxVal = options?.getInt(AppWidgetManager.OPTION_APPWIDGET_MAX_WIDTH, 0) ?: 0,
+            isWidth = true,
+        )
         if (measured > 0) return measured
         return when (providerTier(widget)) {
             WidgetSizeTier.SMALL -> 150
@@ -124,10 +129,15 @@ internal class WidgetStore(
     }
 
     fun heightDp(widget: Int): Int {
-        val measured = runCatching {
+        val options = runCatching {
             AppWidgetManager.getInstance(context).getAppWidgetOptions(widget)
-                .getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT, 0)
-        }.getOrDefault(0)
+        }.getOrNull()
+        val measured = widgetAxisDp(
+            portrait = context.resources.configuration.orientation != android.content.res.Configuration.ORIENTATION_LANDSCAPE,
+            minVal = options?.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT, 0) ?: 0,
+            maxVal = options?.getInt(AppWidgetManager.OPTION_APPWIDGET_MAX_HEIGHT, 0) ?: 0,
+            isWidth = false,
+        )
         if (measured > 0) return measured
         return when (providerTier(widget)) {
             WidgetSizeTier.SMALL -> 140
@@ -189,7 +199,7 @@ internal class WidgetStore(
 
     private fun saveBinding(arguments: Any?) {
         val (widget, config) = validatedBinding(arguments)
-        preferences.edit().putString("widget.$widget", config.toString()).apply()
+        preferences.edit().putString("widget.$widget", config.toString()).commit()
         renderWidget(widget)
     }
 

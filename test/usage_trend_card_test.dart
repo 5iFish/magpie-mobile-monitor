@@ -206,6 +206,61 @@ void main() {
       expect(find.byKey(const ValueKey('usage-trend-plot')), findsOneWidget);
     },
   );
+
+  testWidgets(
+    'stock magpie response without custom zone metadata shows no legacy warning',
+    (tester) async {
+      tester.view.physicalSize = const Size(390, 1800);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      final stock = Map<String, dynamic>.from(
+        usageTrendFixture(UsageTrendPeriod.today),
+      )
+        ..remove('zone')
+        ..remove('dayStart')
+        ..remove('since')
+        ..remove('until');
+      final series = (stock['series'] as List)
+          .cast<Map<String, dynamic>>()
+          .asMap()
+          .entries
+          .map(
+            (entry) => {
+              ...entry.value,
+              'label': entry.key.toString().padLeft(2, '0'),
+              'time':
+                  '2026-12-13T${entry.key.toString().padLeft(2, '0')}:00:00+08:00',
+            },
+          )
+          .toList();
+      stock['series'] = series;
+
+      await _pump(tester, trend: UsageTrend.fromJson(stock));
+      await tester.pumpAndSettle();
+
+      expect(find.textContaining('网关时区未知'), findsNothing);
+      expect(find.textContaining('旧网关未提供时区和边界'), findsNothing);
+      expect(find.textContaining('网关时区未提供'), findsNothing);
+      expect(
+        find.text('统计范围 2026-12-13 00:00 — 23:00（UTC+8）'),
+        findsOneWidget,
+      );
+
+      final plot = find.byKey(const ValueKey('usage-trend-plot'));
+      await tester.tapAt(tester.getCenter(plot));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('网关时区未提供'), findsNothing);
+      expect(find.textContaining('UTC+8'), findsWidgets);
+
+      await tester.tap(find.text('时间桶明细'));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('网关时区未知'), findsNothing);
+      expect(find.textContaining('旧网关未提供时区和边界'), findsNothing);
+      expect(find.textContaining('网关时区未提供'), findsNothing);
+      expect(tester.takeException(), isNull);
+    },
+  );
 }
 
 Future<void> _pump(

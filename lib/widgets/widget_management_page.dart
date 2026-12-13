@@ -758,14 +758,20 @@ class _WidgetBindingEditorState extends State<_WidgetBindingEditor> {
     unawaited(_requestPreview());
   }
 
-  void _changeAppearance({String? color, double? alpha, bool resetColor = false}) {
+  void _changeAppearance({
+    String? color,
+    double? alpha,
+    bool resetColor = false,
+    bool refreshPreview = true,
+  }) {
     if (color == _backgroundColor && alpha == null && !resetColor) return;
     setState(() {
       if (resetColor) _backgroundColor = null;
       if (color != null) _backgroundColor = color;
       if (alpha != null) _backgroundAlpha = alpha.clamp(0.35, 1.0).toDouble();
+      _saveError = null;
     });
-    unawaited(_requestPreview());
+    if (refreshPreview) unawaited(_requestPreview());
   }
 
   Future<void> _chooseCustomBackground() async {
@@ -837,6 +843,7 @@ class _WidgetBindingEditorState extends State<_WidgetBindingEditor> {
       final png = await widget.bridge.previewWidgetBinding(
         draft,
         widthDp: widget.binding.effectiveWidthDp,
+        heightDp: widget.binding.effectiveHeightDp,
       );
       if (!mounted || request != _previewRequest) return;
       setState(() {
@@ -1056,7 +1063,9 @@ class _WidgetBindingEditorState extends State<_WidgetBindingEditor> {
                 max: 1,
                 divisions: 13,
                 label: '${(_backgroundAlpha * 100).round()}%',
-                onChanged: (value) => _changeAppearance(alpha: value),
+                onChanged: (value) =>
+                    _changeAppearance(alpha: value, refreshPreview: false),
+                onChangeEnd: (value) => _changeAppearance(alpha: value),
               ),
               Text(
                 '半透明仅透出桌面背景，形成玻璃感；Android 小组件不能跨启动器模糊壁纸，不是真正毛玻璃。',
@@ -1094,7 +1103,7 @@ class _WidgetBindingEditorState extends State<_WidgetBindingEditor> {
                       child: OutlinedButton(
                         onPressed: _saving
                             ? null
-                            : () => Navigator.pop(context),
+                            : () => Navigator.of(context).pop(false),
                         child: const Text('取消'),
                       ),
                     ),
@@ -1102,6 +1111,7 @@ class _WidgetBindingEditorState extends State<_WidgetBindingEditor> {
                     Expanded(
                       flex: 2,
                       child: FilledButton.icon(
+                        key: const ValueKey('widget-editor-save-button'),
                         onPressed: _saving || !_hasGateway ? null : _save,
                         icon: _saving
                             ? const SizedBox.square(

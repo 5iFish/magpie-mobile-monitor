@@ -155,7 +155,11 @@ class UsageTrendPlot extends StatelessWidget {
             final geometry = UsagePlotGeometry(trend, constraints.maxWidth);
             void select(double x) => onSelect(geometry.nearest(x));
             return Semantics(
-              label: '${metric.label}时间图，${trend.zoneLabel}',
+              label: trend.zoneLabel.isNotEmpty
+                  ? '${metric.label}时间图，${trend.zoneLabel}'
+                  : trend.rangeLabel.isNotEmpty
+                  ? '${metric.label}时间图，${trend.rangeLabel}'
+                  : '${metric.label}时间图',
               value: description(index),
               increasedValue: description(
                 math.min(index + 1, points.length - 1),

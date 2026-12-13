@@ -22,7 +22,7 @@ internal fun widgetPreview(
 ): ByteArray {
     val density = context.resources.displayMetrics.density
     val clampedWidth = widthDp.coerceIn(110, 480)
-    val clampedHeight = heightDp.coerceIn(78, 420)
+    val clampedHeight = heightDp.coerceIn(78, 600)
     val width = (clampedWidth * density).roundToInt()
     val height = (clampedHeight * density).roundToInt()
     val parent = FrameLayout(context)

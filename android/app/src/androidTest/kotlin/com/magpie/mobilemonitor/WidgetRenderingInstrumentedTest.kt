@@ -352,6 +352,27 @@ class WidgetRenderingInstrumentedTest : IsolatedWidgetTest() {
             assertEquals("2天0小时", week.text(R.id.widget_quota_reset))
             assertEquals(View.GONE, activeRows[1].visibilityOf(R.id.widget_quota_second))
 
+            // Narrow-tall 4x4 grid must keep the route stage proportional instead of stretching vertically.
+            val narrowTall = render("overview", height = 520, width = 225)
+            val narrowHeader = narrowTall.findViewById<View>(R.id.widget_title)
+            val narrowStage = narrowTall.findViewById<View>(R.id.widget_route_stage)
+            val narrowCanvas = narrowTall.findViewById<View>(R.id.widget_route_canvas)
+            val narrowFooter = narrowTall.findViewById<View>(R.id.widget_time)
+            val density = context.resources.displayMetrics.density
+            assertTrue(
+                "Header stays anchored near the top (top=${narrowHeader.top})",
+                narrowHeader.top <= (24 * density).toInt(),
+            )
+            assertTrue(
+                "Route canvas should stay compact in narrow-tall cells (got ${narrowCanvas.height}px)",
+                narrowCanvas.height <= (90 * density).toInt(),
+            )
+            assertTrue(
+                "Route stage should not swallow vertical height (stage=${narrowStage.height}, root=${narrowTall.height})",
+                narrowStage.height < narrowTall.height * 0.30,
+            )
+            assertTrue(narrowFooter.bottom <= narrowTall.height - narrowTall.paddingBottom)
+
             save(snapshot().put("windows", windows).apply { remove("route"); put("activeCount", 0) })
             val largeIdle = render("overview", height = 300, width = 320)
             assertEquals(View.GONE, largeIdle.visibilityOf(R.id.widget_route_stage))
