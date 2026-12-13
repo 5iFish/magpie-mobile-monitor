@@ -36,7 +36,7 @@ class WidgetQuotaTest {
             window("a", "5h", 90.0, group = "Gemini"),
         ), setOf("a", "b"))
 
-        assertEquals(listOf("AGY · Claude/Codex", "AGY · Gemini", "AGY · Gemini 4 Argon", "ChatGPT · Gemini"),
+        assertEquals(listOf("AGY · Gemini", "AGY · Claude/Codex", "AGY · Gemini 4 Argon", "ChatGPT · Gemini"),
             rows.map(WidgetQuotaRow::label))
         assertEquals(mapOf(
             "AGY · Gemini" to listOf("5h 22%", "7d 74%"),
@@ -44,6 +44,39 @@ class WidgetQuotaTest {
             "AGY · Claude/Codex" to listOf("7d 60%"),
             "ChatGPT · Gemini" to listOf("5h 90%"),
         ), rows.associate { it.label to it.readings.map(WidgetQuotaReading::label) })
+    }
+
+    @Test fun prioritizesGeminiOnlyWithinAgyRegardlessOfInputOrder() {
+        val windows = listOf(
+            window("b", "5h", 61.0, group = "Gemini"),
+            agy("a", "7d", 66.0, late, "Claude/Codex"),
+            agy("a", "5h", 100.0, group = "Claude & GPT"),
+            agy("a", "7d", 42.0, early, "Gemini"),
+            agy("a", "5h", 66.0, late, "Gemini models"),
+            window("b", "7d", 80.0, group = "Claude/Codex"),
+            window("c", "5h", 50.0).copy(provider = "abc", name = "ABC"),
+        )
+        val followed = setOf("a", "b", "c")
+        val rows = aggregateWidgetQuotas(windows, followed)
+        assertEquals(listOf("ABC", "AGY · Gemini", "AGY · Claude/Codex", "ChatGPT · Claude/Codex", "ChatGPT · Gemini"),
+            rows.map(WidgetQuotaRow::label))
+        assertEquals(rows, aggregateWidgetQuotas(windows.reversed(), followed))
+        assertEquals(listOf(
+            WidgetQuotaReading("5h", 66.0, null, late),
+            WidgetQuotaReading("7d", 42.0, null, early),
+        ), rows[1].readings)
+    }
+
+    @Test fun keepsOtherGroupsInOrderWithoutFollowedAgyGemini() {
+        val rows = aggregateWidgetQuotas(listOf(
+            agy("a", "5h", 10.0, group = "Gemini 4 Argon"),
+            agy("ignored", "Gemini · 5h", 5.0),
+            agy("a", "Claude & GPT · 7d", 84.0),
+            agy("a", "5h", 99.0, group = "Basic"),
+        ), setOf("a"))
+
+        assertEquals(listOf("AGY · Basic", "AGY · Claude/Codex", "AGY · Gemini 4 Argon"),
+            rows.map(WidgetQuotaRow::label))
     }
 
     @Test fun usesSharedPoolReadingsAndCountsEachAccountOnceWhenOnlyModelsAreAvailable() {

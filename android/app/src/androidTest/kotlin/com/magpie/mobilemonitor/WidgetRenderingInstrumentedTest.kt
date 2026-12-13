@@ -283,7 +283,8 @@ class WidgetRenderingInstrumentedTest : IsolatedWidgetTest() {
                 .put("z", quotaWindow("Zeta", "5h", "seat-z", 0.5).put("provider", "zeta"))
                 .put("x", quotaWindow("Unwatched", "5h", "seat-x", 3.0).put("provider", "other"))
             save(snapshot().put("windows", windows))
-            saveWidgetPreferences(maxItems = 5, followed = listOf("seat-a", "seat-b", "seat-z"))
+            val followed = listOf("seat-a", "seat-b", "seat-z")
+            saveWidgetPreferences(maxItems = 5, followed = followed)
 
             val active = render("overview", height = 140, width = 320)
             assertEquals(View.VISIBLE, active.visibilityOf(R.id.widget_wide_overview))
@@ -291,9 +292,10 @@ class WidgetRenderingInstrumentedTest : IsolatedWidgetTest() {
             assertEquals(View.GONE, active.visibilityOf(R.id.widget_wide_idle_box))
             assertEquals(View.VISIBLE, active.visibilityOf(R.id.widget_wide_quota_list))
             val wideRows = quotaRowsIn(active, R.id.widget_wide_quota_list)
-            assertEquals(listOf("AGY · Claude/Codex", "AGY · Gemini", "ChatGPT"), wideRows.map { it.label() })
+            assertEquals(listOf("AGY · Gemini", "AGY · Claude/Codex", "ChatGPT"), wideRows.map { it.label() })
             assertEquals("关注额度 (+1)", active.text(R.id.widget_wide_quota_header))
-            val pairedRow = wideRows.first()
+            assertEquals("5h 19%", wideRows.first().text(R.id.widget_quota_compact_remaining))
+            val pairedRow = wideRows[1]
             assertEquals("5h 15% · 7d 76%", pairedRow.text(R.id.widget_quota_compact_remaining))
             assertEquals(View.VISIBLE, pairedRow.quotaColumn(R.id.widget_quota_first).visibilityOf(R.id.widget_quota_bar_warn))
             assertEquals(View.VISIBLE, pairedRow.quotaColumn(R.id.widget_quota_second).visibilityOf(R.id.widget_quota_bar_normal))
@@ -310,6 +312,13 @@ class WidgetRenderingInstrumentedTest : IsolatedWidgetTest() {
             assertEquals(View.GONE, idle.visibilityOf(R.id.widget_wide_route_stage))
             assertEquals(View.VISIBLE, idle.visibilityOf(R.id.widget_wide_idle_box))
             assertEquals(number(321), idle.text(R.id.widget_wide_tokens_value))
+
+            saveWidgetPreferences(maxItems = 1, followed = followed)
+            val limited = render("overview", height = 140, width = 320)
+            assertEquals("AGY · Gemini", quotaRowsIn(limited, R.id.widget_wide_quota_list).single().label())
+            assertEquals("AGY · Gemini", quotaRows(render("overview", height = 300)).single().label())
+            assertEquals("AGY · Gemini", quotaRows(render("quota", width = 150)).single().label())
+            assertEquals("AGY · Gemini", quotaRows(render("quota", width = 320)).single().label())
 
             saveWidgetPreferences(maxItems = 5, followed = emptyList())
             val unfollowed = render("overview", height = 140, width = 320)
