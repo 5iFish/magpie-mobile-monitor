@@ -1,0 +1,34 @@
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/widget_quota_bar_wrap"
+    android:layout_width="match_parent"
+    android:layout_height="3dp"
+    android:importantForAccessibility="noHideDescendants"
+    android:visibility="gone">
+    <ProgressBar
+        android:id="@+id/widget_quota_bar_normal"
+        style="?android:attr/progressBarStyleHorizontal"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:indeterminate="false"
+        android:max="100"
+        android:progressDrawable="@drawable/widget_progress_normal"
+        android:visibility="gone" />
+    <ProgressBar
+        android:id="@+id/widget_quota_bar_warn"
+        style="?android:attr/progressBarStyleHorizontal"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:indeterminate="false"
+        android:max="100"
+        android:progressDrawable="@drawable/widget_progress_warn"
+        android:visibility="gone" />
+    <ProgressBar
+        android:id="@+id/widget_quota_bar_danger"
+        style="?android:attr/progressBarStyleHorizontal"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:indeterminate="false"
+        android:max="100"
+        android:progressDrawable="@drawable/widget_progress_danger"
+        android:visibility="gone" />
+</FrameLayout>

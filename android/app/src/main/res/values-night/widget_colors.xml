@@ -8,6 +8,7 @@
     <color name="widget_divider">#383744</color>
     <color name="widget_ok">#6FD99B</color>
     <color name="widget_warn">#F2B544</color>
+    <color name="widget_warn_text">@color/widget_warn</color>
     <color name="widget_danger">#F28B82</color>
     <color name="widget_editor_canvas">#19191C</color>
     <color name="widget_editor_surface">#24232A</color>

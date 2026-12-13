@@ -299,6 +299,7 @@ internal object NativeWidgetRefresher {
             } else {
                 val legacy = JSONObject(windows.getJSONObject(firstKey).toString())
                 legacy.remove("supplierKey")
+                legacy.remove("groupName")
                 result.put("quota", legacy)
             }
         } else if (!result.has("windows")) {
@@ -370,6 +371,9 @@ internal object NativeWidgetRefresher {
                     .put("remainingPercent", remaining ?: JSONObject.NULL)
                     .put("display", display ?: JSONObject.NULL)
                     .put("resetAt", resetAt?.toString() ?: JSONObject.NULL)
+                if (!textOnly && lane.isEmpty()) {
+                    safeQuotaGroup(w.opt("pool") as? String)?.let { entry.put("groupName", it) }
+                }
                 if (sourceAt != null) {
                     entry.put("sourceAt", sourceAt.toString())
                 }
@@ -501,6 +505,23 @@ internal object NativeWidgetRefresher {
     private val HEX = charArrayOf('0', '1', '2', '3', '4', '5', '6', '7', '8', '9', 'a', 'b', 'c', 'd', 'e', 'f')
 
     private fun maskLabel(value: String): String = EMAIL_REGEX.replace(value, "账户")
+
+    // 与 Dart 的 safeQuotaPool 同步，仅保留可展示的额度池名称。
+    private fun safeQuotaGroup(value: String?): String? {
+        val group = value?.trim()?.takeIf { it.codePointCount(0, it.length) in 1..80 } ?: return null
+        if (group.equals("Claude/Codex", ignoreCase = true)) return group
+        if (!QUOTA_GROUP_LABEL.matches(group) || QUOTA_GROUP_HOST.matches(group) || QUOTA_GROUP_SECRET.containsMatchIn(group)) {
+            return null
+        }
+        return group
+    }
+
+    private val QUOTA_GROUP_LABEL = Regex("""[\p{L}\p{M}\p{N} _&().+-]+""")
+    private val QUOTA_GROUP_HOST = Regex("""(?:[\w-]+\.)+[a-z]{2,}|(?:\d{1,3}\.){3}\d{1,3}""", RegexOption.IGNORE_CASE)
+    private val QUOTA_GROUP_SECRET = Regex(
+        """(?:sk|ghp|gho|ghu|ghs|github_pat|xox[baprs]|AIza|AKIA|ASIA|bearer|token|secret|password|api[_-]?key)[_-]?[A-Za-z0-9_-]{8,}""",
+        RegexOption.IGNORE_CASE,
+    )
 
     private fun parseInstant(raw: String?): Instant? =
         raw?.let { runCatching { Instant.parse(it) }.getOrNull() }

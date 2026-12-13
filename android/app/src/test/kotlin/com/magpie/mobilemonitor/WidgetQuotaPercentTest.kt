@@ -24,9 +24,11 @@ class WidgetQuotaPercentTest {
         assertEquals(WidgetSizeTier.LARGE, widgetSizeTier(320, 300))
 
         assertEquals(1, widgetOverviewQuotaCapacity(WidgetSizeTier.SMALL, activeRoute = false, height = 140))
-        assertEquals(3, widgetOverviewQuotaCapacity(WidgetSizeTier.MEDIUM, activeRoute = false, height = 150))
+        assertEquals(2, widgetOverviewQuotaCapacity(WidgetSizeTier.MEDIUM, activeRoute = false, height = 120))
+        assertEquals(3, widgetOverviewQuotaCapacity(WidgetSizeTier.MEDIUM, activeRoute = false, height = 140))
         assertEquals(3, widgetOverviewQuotaCapacity(WidgetSizeTier.LARGE, activeRoute = true, height = 300))
-        assertEquals(5, widgetOverviewQuotaCapacity(WidgetSizeTier.LARGE, activeRoute = false, height = 300))
+        assertEquals(4, widgetOverviewQuotaCapacity(WidgetSizeTier.LARGE, activeRoute = false, height = 300))
+        assertEquals(5, widgetOverviewQuotaCapacity(WidgetSizeTier.LARGE, activeRoute = false, height = 340))
 
         assertEquals("1.28M", formatWidgetTokens(1_280_000L))
         assertEquals("12.3M", formatWidgetTokens(12_300_000L))

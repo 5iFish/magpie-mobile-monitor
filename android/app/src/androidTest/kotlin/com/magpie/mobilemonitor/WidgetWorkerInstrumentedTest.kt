@@ -82,7 +82,10 @@ class WidgetWorkerInstrumentedTest : IsolatedWidgetTest() {
                     assertEquals(321, periods.getJSONObject("today").getInt("tokens"))
                     assertEquals(654, periods.getJSONObject("7d").getInt("tokens"))
                     val windows = snapshot.getJSONObject("windows")
-                    assertEquals(42.0, windows.getJSONObject(windows.keys().asSequence().single()).getDouble("remainingPercent"), 0.0)
+                    val window = windows.getJSONObject(windows.keys().asSequence().single())
+                    assertEquals(42.0, window.getDouble("remainingPercent"), 0.0)
+                    assertEquals("Gemini", window.getString("groupName"))
+                    assertFalse(snapshot.getJSONObject("quota").has("groupName"))
                 } finally {
                     assertEquals(1, db.delete("remote_instances", "id = ?", arrayOf(firstId)))
                 }
@@ -120,7 +123,7 @@ private class FixtureGateway : Closeable {
         "/v1/magpie/route-events/snapshot" to """{"cursor":"test:1","active":1,"routes":[{"id":"a","agent":"fixture","provider":"fixture-provider","attempt":1,"phase":"responding"}]}""",
         "/v1/magpie/usage?period=today" to """{"period":"today","calls":1,"input":200,"output":100,"cache_read":15,"cache_write":6,"series":[]}""",
         "/v1/magpie/usage?period=7d" to """{"period":"7d","calls":2,"input":400,"output":200,"cache_read":40,"cache_write":14,"series":[]}""",
-        "/v1/magpie/quotas?kept=1" to """{"data":[{"provider":"fixture-provider","name":"Fixture plan","windows":[{"name":"Weekly","remaining":42}]}]}""",
+        "/v1/magpie/quotas?kept=1" to """{"data":[{"provider":"fixture-provider","name":"Fixture plan","windows":[{"name":"Weekly","pool":"Gemini","remaining":42}]}]}""",
     )
     private var error: IOException? = null
     private val listener = thread(name = "widget-fixture", isDaemon = true) {

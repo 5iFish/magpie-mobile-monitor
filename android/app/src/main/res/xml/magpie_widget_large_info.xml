@@ -6,6 +6,8 @@
     android:targetCellWidth="4"
     android:targetCellHeight="4"
     android:initialLayout="@layout/magpie_widget"
+    android:previewLayout="@layout/widget_picker_preview_large"
+    android:previewImage="@drawable/widget_preview_large"
     android:updatePeriodMillis="1800000"
     android:resizeMode="horizontal|vertical"
     android:widgetCategory="home_screen" />
