@@ -32,6 +32,7 @@ import 'usage/usage_page.dart';
 import 'usage/usage_models.dart';
 import 'usage/usage_time_zone.dart';
 import 'usage/usage_trend.dart';
+import 'usage/usage_trend_card.dart';
 import 'usage/usage_trend_preferences.dart';
 import 'usage/quota_follow_preferences.dart';
 import 'usage/usage_repository.dart';
@@ -310,15 +311,17 @@ class _MagpieHomeState extends State<MagpieHome> with WidgetsBindingObserver {
   bool _publishing = false;
   bool _dirty = false;
   bool _showLedger = false;
+  final _ledgerKey = GlobalKey();
+  bool get _trendVisible =>
+      _destination == 2 ||
+      (_destination == 0 && _dashboard.isVisible(DashboardModule.tokenUsage));
   late DashboardPreferences _dashboard = widget.dashboard;
   late bool _hideProviderAliases = widget.hideProviderAliases;
   late final _quotaFollows = ValueNotifier(widget.quotaFollows);
 
   void _saveDashboard(DashboardPreferences value) {
     setState(() => _dashboard = value);
-    widget.controller.setTrendVisible(
-      _destination == 0 && value.isVisible(DashboardModule.tokenUsage),
-    );
+    widget.controller.setTrendVisible(_trendVisible);
     widget.onDashboardChanged(value);
   }
 
@@ -427,13 +430,9 @@ class _MagpieHomeState extends State<MagpieHome> with WidgetsBindingObserver {
       widget.initialUsageChart.refreshSeconds,
     );
     widget.controller.addListener(_onControllerChanged);
-    if (_dashboard.isVisible(DashboardModule.tokenUsage)) {
-      unawaited(widget.controller.refreshTrend(_trendPeriod));
-    }
+    widget.controller.setTrendVisible(_trendVisible);
     widget.controller.setForeground(true);
-    widget.controller.setTrendVisible(
-      _dashboard.isVisible(DashboardModule.tokenUsage),
-    );
+    if (_trendVisible) unawaited(widget.controller.refreshTrend(_trendPeriod));
     unawaited(_bridge.setAppForeground(true));
     widgetChannel.setMethodCallHandler((call) async {
       if (call.method == 'linkAvailable') await _takeWidgetLink();
@@ -479,17 +478,27 @@ class _MagpieHomeState extends State<MagpieHome> with WidgetsBindingObserver {
     _writeWidgetSnapshot();
   }
 
-  void _selectDestination(int index) {
-    setState(() => _destination = index);
-    widget.controller.setTrendVisible(
-      index == 0 && _dashboard.isVisible(DashboardModule.tokenUsage),
-    );
-    if (index == 0 && _dashboard.isVisible(DashboardModule.tokenUsage)) {
+  void _selectDestination(int index, {UsageTrendPeriod? period}) {
+    final wasVisible = _trendVisible;
+    final changedPeriod = period != null && period != _trendPeriod;
+    setState(() {
+      _destination = index;
+      if (period != null) _trendPeriod = period;
+    });
+    widget.controller.setTrendVisible(_trendVisible);
+    if (_trendVisible && (!wasVisible || changedPeriod)) {
       unawaited(widget.controller.refreshTrend(_trendPeriod));
     }
-    if (index == 2) {
-      unawaited(widget.controller.refreshSummary(_period));
-    }
+  }
+
+  void _openLedger() {
+    _selectDestination(2);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      final target = _ledgerKey.currentContext;
+      if (mounted && _destination == 2 && target != null) {
+        Scrollable.ensureVisible(target);
+      }
+    });
   }
 
   Future<void> _takeWidgetLink() async {
@@ -509,7 +518,7 @@ class _MagpieHomeState extends State<MagpieHome> with WidgetsBindingObserver {
     final editingId = int.tryParse(link.queryParameters['edit'] ?? '');
     if (editingId != null && editingId > 0) {
       Navigator.of(context).popUntil((r) => r.isFirst);
-      setState(() => _destination = 3);
+      _selectDestination(3);
       unawaited(_manageWidgets(initialWidgetId: editingId));
       return;
     }
@@ -517,7 +526,7 @@ class _MagpieHomeState extends State<MagpieHome> with WidgetsBindingObserver {
     final controller = widget.controller;
     if (!controller.instances.any((g) => g.id == id)) {
       Navigator.of(context).popUntil((r) => r.isFirst);
-      setState(() => _destination = 3);
+      _selectDestination(3);
       if (controller.instances.isNotEmpty &&
           defaultTargetPlatform == TargetPlatform.android) {
         unawaited(_manageWidgets());
@@ -530,24 +539,31 @@ class _MagpieHomeState extends State<MagpieHome> with WidgetsBindingObserver {
     if (!mounted) return;
     Navigator.of(context).popUntil((r) => r.isFirst);
     if (link.queryParameters['action'] == 'follows') {
-      setState(() => _destination = 0);
+      _selectDestination(0);
       if (id != null && id.isNotEmpty) {
         unawaited(_manageFollows(id));
       }
       return;
     }
     final type = link.queryParameters['template'];
-    setState(() {
+    if (type == 'tokens') {
       _period = link.queryParameters['period'] == '7d'
           ? UsagePeriod.sevenDays
           : UsagePeriod.today;
-      _destination = switch (type) {
+    }
+    _selectDestination(
+      switch (type) {
         'routes' => 1,
         'tokens' => 2,
         'browser' => 3,
         _ => 0,
-      };
-    });
+      },
+      period: type == 'tokens'
+          ? (_period == UsagePeriod.sevenDays
+                ? UsageTrendPeriod.sevenDays
+                : UsageTrendPeriod.today)
+          : null,
+    );
     if (type == 'quota') {
       _openQuotas();
     }
@@ -686,64 +702,75 @@ class _MagpieHomeState extends State<MagpieHome> with WidgetsBindingObserver {
   @override
   Widget build(BuildContext context) {
     final controller = widget.controller;
-    controller.setTrendVisible(
-      _destination == 0 && _dashboard.isVisible(DashboardModule.tokenUsage),
-    );
+    final gateway = controller.selectedInstance;
+    // Reparent one card across the two scroll views. Keep its series registry,
+    // selected bucket and texture, but never carry them to a new gateway.
+    final trendCard = gateway == null
+        ? null
+        : UsageTrendCard(
+            key: GlobalObjectKey(gateway),
+            summaryFallback: controller.summary,
+            onOpenUsage: _openLedger,
+            trend: controller.trendFor(_trendPeriod),
+            period: _trendPeriod,
+            split: _trendSplit,
+            metric: _trendMetric,
+            chartStyle: _trendChartStyle,
+            isLoading: controller.trendIsLoading(_trendPeriod),
+            error: controller.trendErrorFor(_trendPeriod),
+            onPeriodChanged: (period) {
+              if (period == _trendPeriod) return;
+              setState(() => _trendPeriod = period);
+              unawaited(controller.refreshTrend(period));
+              _saveUsageChart();
+            },
+            onSplitChanged: (split) => setState(() => _trendSplit = split),
+            onMetricChanged: (metric) {
+              setState(() => _trendMetric = metric);
+              _saveUsageChart();
+            },
+            onChartStyleChanged: (style) {
+              setState(() => _trendChartStyle = style);
+              _saveUsageChart();
+            },
+            onRefresh: () => controller.refreshTrend(_trendPeriod),
+            filters: controller.trendFilters,
+            onFiltersChanged: (filters) =>
+                unawaited(controller.setTrendFilters(filters)),
+            refreshSeconds: controller.trendRefreshSeconds,
+            onRefreshSecondsChanged: (seconds) {
+              controller.setTrendRefreshSeconds(seconds);
+              _saveUsageChart();
+            },
+          );
     final activeRoutes = controller.routes.state.activeCount;
     final pages = <Widget>[
-      MonitorPage(
-        instance: controller.selectedInstance,
-        instances: controller.instances,
-        routeState: controller.routes.state,
-        summary: controller.summary,
-        trend: controller.trendFor(_trendPeriod),
-        trendPeriod: _trendPeriod,
-        trendSplit: _trendSplit,
-        trendMetric: _trendMetric,
-        trendChartStyle: _trendChartStyle,
-        isTrendLoading: controller.trendIsLoading(_trendPeriod),
-        trendError: controller.trendErrorFor(_trendPeriod),
-        onTrendPeriodChanged: (period) {
-          setState(() => _trendPeriod = period);
-          unawaited(controller.refreshTrend(period));
-          _saveUsageChart();
-        },
-        onTrendSplitChanged: (split) => setState(() => _trendSplit = split),
-        onTrendMetricChanged: (metric) {
-          setState(() => _trendMetric = metric);
-          _saveUsageChart();
-        },
-        onTrendChartStyleChanged: (style) {
-          setState(() => _trendChartStyle = style);
-          _saveUsageChart();
-        },
-        onTrendRefresh: () => controller.refreshTrend(_trendPeriod),
-        trendFilters: controller.trendFilters,
-        onTrendFiltersChanged: (filters) =>
-            unawaited(controller.setTrendFilters(filters)),
-        trendRefreshSeconds: controller.trendRefreshSeconds,
-        onTrendRefreshSecondsChanged: (seconds) {
-          controller.setTrendRefreshSeconds(seconds);
-          _saveUsageChart();
-        },
-        quotas: controller.quotas,
-        quotaObservedAt: controller.usage.quotaObservedAt(
-          controller.selectedInstance?.id ?? '',
+      if (_destination == 2)
+        const SizedBox.shrink()
+      else
+        MonitorPage(
+          instance: controller.selectedInstance,
+          instances: controller.instances,
+          routeState: controller.routes.state,
+          summary: controller.summary,
+          trendCard: trendCard,
+          quotas: controller.quotas,
+          quotaObservedAt: controller.usage.quotaObservedAt(
+            controller.selectedInstance?.id ?? '',
+          ),
+          isSynchronizing: controller.isSynchronizing,
+          isStale: controller.isStale,
+          dashboard: _dashboard,
+          follows: _quotaFollows.value,
+          hideProviderAliases: _hideProviderAliases,
+          lastUpdatedAt: controller.lastUpdatedAt,
+          onRefresh: controller.refreshSelected,
+          onRouteSelected: (id) => unawaited(_openRoute(id)),
+          onAddGateway: () => unawaited(_openGatewayForm()),
+          onSelectGateway: (id) => unawaited(controller.selectGateway(id)),
+          onQuotas: _openQuotas,
+          onManageGateways: () => _selectDestination(3),
         ),
-        isSynchronizing: controller.isSynchronizing || controller.settling,
-        isStale: controller.isStale,
-        dashboard: _dashboard,
-        follows: _quotaFollows.value,
-        hideProviderAliases: _hideProviderAliases,
-        lastUpdatedAt: controller.lastUpdatedAt,
-        onRefresh: controller.refreshSelected,
-        onRouteSelected: (id) => unawaited(_openRoute(id)),
-        onAddGateway: () => unawaited(_openGatewayForm()),
-        onSelectGateway: (id) => unawaited(controller.selectGateway(id)),
-        onQuotas: _openQuotas,
-        onOpenUsage: () => _selectDestination(2),
-        onManageGateways: () => setState(() => _destination = 3),
-      ),
       RouteListPage(
         instance: controller.selectedInstance,
         state: controller.routes.state,
@@ -752,25 +779,27 @@ class _MagpieHomeState extends State<MagpieHome> with WidgetsBindingObserver {
         onRefresh: controller.refreshSelected,
         onAddGateway: () => unawaited(_openGatewayForm()),
       ),
-      UsagePage(
-        instance: controller.selectedInstance,
-        summary: controller.summaryFor(_period),
-        period: _period,
-        rows: _rows,
-        isSynchronizing: controller.isSynchronizing || controller.settling,
-        onPeriodChanged: (period) {
-          setState(() => _period = period);
-          unawaited(controller.refreshSummary(period));
-        },
-        onRefresh: () async {
-          await controller.refreshSummary(_period);
-          await controller.refreshSelected();
-        },
-        onRouteSelected: (id) => unawaited(_openRoute(id)),
-        onShowLedgerChanged: (value) => setState(() => _showLedger = value),
-        showLedger: _showLedger,
-        onAddGateway: () => unawaited(_openGatewayForm()),
-      ),
+      if (_destination != 2)
+        const SizedBox.shrink()
+      else
+        UsagePage(
+          instance: gateway,
+          trendCard: trendCard,
+          ledgerKey: _ledgerKey,
+          summary: controller.summaryFor(_period),
+          period: _period,
+          rows: _rows,
+          isSynchronizing: controller.isSynchronizing || controller.settling,
+          onPeriodChanged: (period) {
+            setState(() => _period = period);
+            unawaited(controller.refreshSummary(period));
+          },
+          onRefresh: controller.refreshSelected,
+          onRouteSelected: (id) => unawaited(_openRoute(id)),
+          onShowLedgerChanged: (value) => setState(() => _showLedger = value),
+          showLedger: _showLedger,
+          onAddGateway: () => unawaited(_openGatewayForm()),
+        ),
       SettingsPage(
         controller: controller,
         dashboard: _dashboard,

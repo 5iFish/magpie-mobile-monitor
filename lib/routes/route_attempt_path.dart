@@ -19,11 +19,13 @@ class RouteAttemptPath extends StatefulWidget {
     super.key,
     required this.route,
     this.compact = false,
+    this.animateSize = true,
     this.onFlightFinished,
   });
 
   final ObservedRoute route;
   final bool compact;
+  final bool animateSize;
   final VoidCallback? onFlightFinished;
 
   @override
@@ -216,10 +218,9 @@ class _RouteAttemptPathState extends State<RouteAttemptPath>
     final line =
         (MediaQuery.textScalerOf(context).scale(compact ? 12 : 13) * 1.35)
             .ceilToDouble();
-    return AnimatedSize(
+    return _withSizeTransition(
       duration: duration,
-      alignment: Alignment.topLeft,
-      curve: Curves.easeOut,
+      line: line,
       child: LayoutBuilder(
         builder: (context, constraints) {
           final layout = _PathLayout(
@@ -309,6 +310,23 @@ class _RouteAttemptPathState extends State<RouteAttemptPath>
           );
         },
       ),
+    );
+  }
+
+  Widget _withSizeTransition({
+    required Duration duration,
+    required double line,
+    required Widget child,
+  }) {
+    if (!widget.animateSize || !_visible || !_foreground) return child;
+    return AnimatedSize(
+      // Reset to the new size immediately for reduced motion. Animating to it
+      // with a zero duration would mark AnimatedSize dirty during layout.
+      key: _reduced ? ValueKey((widget.route, widget.compact, line)) : null,
+      duration: duration,
+      alignment: Alignment.topLeft,
+      curve: Curves.easeOut,
+      child: child,
     );
   }
 }

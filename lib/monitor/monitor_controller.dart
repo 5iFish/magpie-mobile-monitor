@@ -76,7 +76,7 @@ class MonitorController extends ChangeNotifier {
     _trends.clear();
     _trendLoading.clear();
     _trendErrors.clear();
-    await refreshTrend(_homeTrendPeriod);
+    if (_trendVisible) await refreshTrend(_homeTrendPeriod);
   }
 
   Future<void> setTrendFilters(Map<String, String> filters) {
@@ -310,6 +310,7 @@ class MonitorController extends ChangeNotifier {
   }
 
   void setForeground(bool foreground) {
+    final resumed = foreground && !_foreground;
     _foreground = foreground;
     _scheduleTrend();
     _calibration?.cancel();
@@ -321,7 +322,8 @@ class MonitorController extends ChangeNotifier {
       );
     }
     _routes.setForeground(foreground);
-    if (foreground) unawaited(_refreshSelected(_selectedInstance));
+    // initialize() already starts the first summary, quota and ledger reads.
+    if (resumed) unawaited(_refreshSelected(_selectedInstance));
   }
 
   Future<void> _refreshSelected(
@@ -330,6 +332,7 @@ class MonitorController extends ChangeNotifier {
     bool refreshTrend = true,
   }) async {
     if (instance == null || !_isSelected(instance)) return;
+    final readTrend = _trendVisible && refreshTrend;
     _loading = true;
     _notify();
     UsageSummary? cachedSummary;
@@ -363,7 +366,7 @@ class MonitorController extends ChangeNotifier {
     final reads = <Future<void>>[
       refreshSummary(UsagePeriod.today),
       refreshSummary(UsagePeriod.sevenDays),
-      if (_trendVisible && refreshTrend) this.refreshTrend(_homeTrendPeriod),
+      if (readTrend && _trendVisible) this.refreshTrend(_homeTrendPeriod),
       refreshQuotas(),
     ];
     if (refreshLedger) reads.add(_syncLedger(instance));

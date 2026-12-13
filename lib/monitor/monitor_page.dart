@@ -1,5 +1,7 @@
 import 'dart:convert';
 
+import 'package:flutter/rendering.dart'
+    show RenderSliverToBoxAdapter, SliverGeometry;
 import 'package:material_ui/material_ui.dart';
 
 import '../app_copy.dart';
@@ -35,6 +37,7 @@ class MonitorPage extends StatelessWidget {
     this.onManageGateways,
     this.onQuotas,
     this.onOpenUsage,
+    this.trendCard,
     this.trend,
     this.trendPeriod = UsageTrendPeriod.today,
     this.trendSplit = UsageTrendSplit.model,
@@ -73,6 +76,7 @@ class MonitorPage extends StatelessWidget {
   final VoidCallback? onManageGateways;
   final VoidCallback? onQuotas;
   final VoidCallback? onOpenUsage;
+  final UsageTrendCard? trendCard;
   final UsageTrend? trend;
   final UsageTrendPeriod trendPeriod;
   final UsageTrendSplit trendSplit;
@@ -112,36 +116,37 @@ class MonitorPage extends StatelessWidget {
         ),
         const SizedBox(height: 12),
         _RouteCards(
-          key: ValueKey(instance!.id),
+          key: ValueKey((instance!.id, instance!.secretVersion)),
           active: active,
           recent: routeState.recentRoutes,
           onSelected: onRouteSelected,
         ),
       ],
       DashboardModule.tokenUsage: [
-        UsageTrendCard(
-          key: ValueKey(
-            'usage-trend:${instance!.id}:${instance!.secretVersion}',
-          ),
-          trend: trend,
-          period: trendPeriod,
-          split: trendSplit,
-          metric: trendMetric,
-          chartStyle: trendChartStyle,
-          isLoading: isTrendLoading,
-          error: trendError,
-          summaryFallback: summary,
-          onOpenUsage: onOpenUsage,
-          onPeriodChanged: onTrendPeriodChanged ?? (_) {},
-          onSplitChanged: onTrendSplitChanged ?? (_) {},
-          onMetricChanged: onTrendMetricChanged ?? (_) {},
-          onChartStyleChanged: onTrendChartStyleChanged ?? (_) {},
-          onRefresh: onTrendRefresh ?? onRefresh,
-          filters: trendFilters,
-          onFiltersChanged: onTrendFiltersChanged,
-          refreshSeconds: trendRefreshSeconds,
-          onRefreshSecondsChanged: onTrendRefreshSecondsChanged,
-        ),
+        trendCard ??
+            UsageTrendCard(
+              key: ValueKey(
+                'usage-trend:${instance!.id}:${instance!.secretVersion}',
+              ),
+              trend: trend,
+              period: trendPeriod,
+              split: trendSplit,
+              metric: trendMetric,
+              chartStyle: trendChartStyle,
+              isLoading: isTrendLoading,
+              error: trendError,
+              summaryFallback: summary,
+              onOpenUsage: onOpenUsage,
+              onPeriodChanged: onTrendPeriodChanged ?? (_) {},
+              onSplitChanged: onTrendSplitChanged ?? (_) {},
+              onMetricChanged: onTrendMetricChanged ?? (_) {},
+              onChartStyleChanged: onTrendChartStyleChanged ?? (_) {},
+              onRefresh: onTrendRefresh ?? onRefresh,
+              filters: trendFilters,
+              onFiltersChanged: onTrendFiltersChanged,
+              refreshSeconds: trendRefreshSeconds,
+              onRefreshSecondsChanged: onTrendRefreshSecondsChanged,
+            ),
       ],
       DashboardModule.quotas: [
         QuotaReadings(
@@ -165,14 +170,27 @@ class MonitorPage extends StatelessWidget {
         .toList(growable: false);
     return RefreshIndicator.adaptive(
       onRefresh: onRefresh,
-      child: CustomScrollView(
-        physics: const AlwaysScrollableScrollPhysics(),
-        slivers: [
-          SliverPadding(
-            padding: const EdgeInsets.fromLTRB(20, 12, 20, 28),
-            sliver: SliverList.list(
-              children: [
-                _MonitorMasthead(
+      child: NotificationListener<ScrollMetricsNotification>(
+        onNotification: (notification) {
+          // A sliver correction has no scroll-end event. Persist the corrected
+          // offset too, so returning from the usage tab restores the same view.
+          if (notification.depth == 0) {
+            final context = notification.context;
+            PageStorage.maybeOf(context)
+                ?.writeState(context, notification.metrics.pixels);
+          }
+          return false;
+        },
+        child: CustomScrollView(
+          key: PageStorageKey(
+            'monitor:${instance!.id}:${instance!.secretVersion}',
+          ),
+          physics: const AlwaysScrollableScrollPhysics(),
+          slivers: [
+            SliverToBoxAdapter(
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(20, 12, 20, 0),
+                child: _MonitorMasthead(
                   instance: instance!,
                   instances: instances,
                   isStale: isStale,
@@ -183,17 +201,67 @@ class MonitorPage extends StatelessWidget {
                   onManageGateways: onManageGateways,
                   showAddAction: showAddAction,
                 ),
-                const SizedBox(height: 26),
-                for (var index = 0; index < visibleModules.length; index++) ...[
-                  if (index > 0) const SizedBox(height: 26),
-                  ...moduleContent[visibleModules[index]]!,
-                ],
-              ],
+              ),
             ),
-          ),
-        ],
+            // The dashboard has only three modules. Lay them out independently so
+            // a burst of routes cannot evict the chart (and its reading state).
+            for (final module in visibleModules)
+              if (module == DashboardModule.activeRoutes)
+                _RouteSliver(
+                  key: ValueKey(module),
+                  child: _DashboardSection(children: moduleContent[module]!),
+                )
+              else
+                SliverToBoxAdapter(
+                  key: ValueKey(module),
+                  child: _DashboardSection(children: moduleContent[module]!),
+                ),
+            const SliverToBoxAdapter(child: SizedBox(height: 28)),
+          ],
+        ),
       ),
     );
+  }
+}
+
+class _DashboardSection extends StatelessWidget {
+  const _DashboardSection({required this.children});
+  final List<Widget> children;
+
+  @override
+  Widget build(BuildContext context) => Padding(
+    padding: const EdgeInsets.fromLTRB(20, 26, 20, 0),
+    child: Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: children,
+    ),
+  );
+}
+
+class _RouteSliver extends SliverToBoxAdapter {
+  const _RouteSliver({super.key, super.child});
+
+  @override
+  RenderSliverToBoxAdapter createRenderObject(BuildContext context) =>
+      _RenderRouteSliver();
+}
+
+class _RenderRouteSliver extends RenderSliverToBoxAdapter {
+  double? _extent;
+
+  @override
+  void performLayout() {
+    super.performLayout();
+    final previous = _extent;
+    final current = _extent = geometry!.scrollExtent;
+    // The reader has scrolled past the routes. Correct before paint, including
+    // each intermediate frame of retries and returning flights. A post-frame
+    // jump would first paint the displaced content and interrupt a drag.
+    if (previous != null &&
+        previous != current &&
+        constraints.scrollOffset >= previous) {
+      geometry = SliverGeometry(scrollOffsetCorrection: current - previous);
+    }
   }
 }
 
@@ -439,13 +507,15 @@ class _IdleLine extends StatelessWidget {
         children: [
           Icon(Icons.horizontal_rule_rounded, color: palette.quiet, size: 20),
           const SizedBox(width: 12),
-          Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(AppCopy.idle, style: theme.textTheme.titleMedium),
-              const SizedBox(height: 2),
-              Text(AppCopy.noActiveRoutes, style: theme.textTheme.bodySmall),
-            ],
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(AppCopy.idle, style: theme.textTheme.titleMedium),
+                const SizedBox(height: 2),
+                Text(AppCopy.noActiveRoutes, style: theme.textTheme.bodySmall),
+              ],
+            ),
           ),
         ],
       ),
@@ -472,9 +542,55 @@ class _RouteCardsState extends State<_RouteCards> {
   // card until the incoming reply lands, without changing the live count.
   final _returning = <String>{};
 
+  // Keep outgoing cards in their old slots while they close. Resizing an
+  // already empty column would leave a blank region above the chart.
+  final _leaving = <String?>{};
+  late List<({ObservedRoute? route, bool compact})> _slots = _currentSlots();
+  bool _initial = true;
+  bool _animate = false;
+
+  List<({ObservedRoute? route, bool compact})> _currentSlots() {
+    final cards = [
+      ...widget.active,
+      ...widget.recent.where((r) => _returning.contains(r.current.id)),
+    ];
+    return [
+      if (cards.isEmpty) (route: null, compact: false),
+      for (final (i, route) in cards.indexed) (route: route, compact: i != 0),
+    ];
+  }
+
+  void _syncSlots() {
+    final next = _currentSlots();
+    _leaving.clear();
+    if (_animate) {
+      final ids = next.map((slot) => slot.route?.current.id).toSet();
+      for (final (index, slot) in _slots.indexed) {
+        final id = slot.route?.current.id;
+        if (ids.contains(id)) continue;
+        _leaving.add(id);
+        next.insert(index.clamp(0, next.length), slot);
+      }
+    }
+    _slots = next;
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    // Re-enabling motion remounts the tweens for existing slots. Start them
+    // at full height, just as on the first frame of the dashboard.
+    if (!_animate) _initial = true;
+    _animate =
+        !MediaQuery.disableAnimationsOf(context) &&
+        TickerMode.valuesOf(context).enabled;
+    if (!_animate) _syncSlots();
+  }
+
   @override
   void didUpdateWidget(_RouteCards oldWidget) {
     super.didUpdateWidget(oldWidget);
+    _initial = false;
     final completed = widget.recent
         .where((r) => r.current.phase == 'done')
         .map((r) => r.current.id)
@@ -482,35 +598,64 @@ class _RouteCardsState extends State<_RouteCards> {
     _returning.addAll(oldWidget.active.map((r) => r.current.id));
     _returning.retainAll(completed);
     _returning.removeAll(widget.active.map((r) => r.current.id));
+    _syncSlots();
   }
 
   @override
-  Widget build(BuildContext context) {
-    final cards = [
-      ...widget.active,
-      ...widget.recent.where((r) => _returning.contains(r.current.id)),
-    ];
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        if (cards.isEmpty) const _IdleLine(),
-        for (final (index, route) in cards.indexed)
-          _RouteCard(
-            key: ValueKey(route.current.id),
+  Widget build(BuildContext context) => Column(
+    crossAxisAlignment: CrossAxisAlignment.stretch,
+    children: [for (final slot in _slots) _slot(slot.route, slot.compact)],
+  );
+
+  Widget _slot(ObservedRoute? route, bool compact) {
+    final id = route?.current.id;
+    final leaving = _leaving.contains(id);
+    final child = route == null
+        ? const _IdleLine()
+        : _RouteCard(
             route: route,
-            compact: index != 0,
+            compact: compact,
             onTap: () => widget.onSelected(route.current.id),
-            onFinished: () =>
-                setState(() => _returning.remove(route.current.id)),
-          ),
-      ],
+            onFinished: () {
+              if (_returning.remove(id)) setState(_syncSlots);
+            },
+          );
+    if (!_animate) return KeyedSubtree(key: ValueKey(id), child: child);
+    const duration = Duration(milliseconds: 220);
+    return TweenAnimationBuilder<double>(
+      key: ValueKey(id),
+      tween: Tween(begin: _initial ? 1 : 0, end: leaving ? 0 : 1),
+      duration: duration,
+      curve: Curves.easeInOut,
+      onEnd: () {
+        if (_leaving.remove(id)) {
+          setState(
+            () => _slots.removeWhere((slot) => slot.route?.current.id == id),
+          );
+        }
+      },
+      builder: (context, value, child) => ClipRect(
+        child: Align(
+          alignment: Alignment.topCenter,
+          heightFactor: value,
+          child: child,
+        ),
+      ),
+      child: IgnorePointer(
+        ignoring: leaving,
+        child: AnimatedSize(
+          duration: duration,
+          alignment: Alignment.topCenter,
+          curve: Curves.easeInOut,
+          child: child,
+        ),
+      ),
     );
   }
 }
 
 class _RouteCard extends StatelessWidget {
   const _RouteCard({
-    super.key,
     required this.route,
     required this.compact,
     required this.onTap,
@@ -544,6 +689,8 @@ class _RouteCard extends StatelessWidget {
                 key: ValueKey(route.current.id),
                 route: route,
                 compact: compact,
+                // The slot also resizes the compact heading.
+                animateSize: false,
                 onFlightFinished: onFinished,
               ),
             ],
