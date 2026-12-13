@@ -38,6 +38,7 @@ private data class GroupedWindow(
     val windowLabel: String,
     val modelFallback: Boolean,
     val inferShortPeriod: Boolean,
+    val isAgyGemini: Boolean,
 ) {
     val percent: Double? get() = window.percent?.takeIf { it.isFinite() && window.display != "不限量" }
 }
@@ -96,11 +97,13 @@ private fun groupWindow(window: WidgetQuotaWindow): GroupedWindow {
         if (isShared) periodLabel else windowName,
         modelFallback,
         isAgy && modelLabel != null,
+        isAgyGemini = isAgy && groupName == "Gemini",
     )
 }
 
 internal fun aggregateWidgetQuotas(windows: List<WidgetQuotaWindow>, followed: Set<String>): List<WidgetQuotaRow> {
     val grouped = windows.filter { it.account in followed }.map(::groupWindow)
+    val agyGeminiGroups = grouped.filter { it.isAgyGemini }.mapTo(mutableSetOf()) { it.group }
     val reportedPeriods = grouped.filter { !it.modelFallback && it.period != null && it.window.resetAt != null }
         .groupBy { Triple(it.group, it.window.account, it.window.resetAt) }
     val dimensions = grouped.groupBy { entry ->
@@ -118,6 +121,7 @@ internal fun aggregateWidgetQuotas(windows: List<WidgetQuotaWindow>, followed: S
     }.entries.sortedWith(compareBy(
         { (identity, _) -> identity.first.provider.removePrefix("plugin:").removePrefix("plugin/") },
         { (identity, _) -> identity.first.provider },
+        { (identity, _) -> if (identity.first in agyGeminiGroups) 0 else 1 },
         { (identity, _) -> identity.first.group.orEmpty() },
         { (identity, _) -> identity.second.orEmpty() },
     )).map { (_, row) ->
