@@ -1,11 +1,25 @@
-<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:id="@+id/widget_root"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:background="@drawable/widget_background"
-    android:gravity="center_vertical"
-    android:orientation="vertical"
-    android:padding="14dp">
+    android:background="@drawable/widget_background">
+
+    <ImageView
+        android:id="@+id/widget_background_layer"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:contentDescription="桌面卡片背景"
+        android:importantForAccessibility="no"
+        android:scaleType="fitXY"
+        android:visibility="gone" />
+
+    <LinearLayout
+        android:id="@+id/widget_content"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:gravity="center_vertical"
+        android:orientation="vertical"
+        android:padding="14dp">
 
     <!-- Header -->
     <LinearLayout
@@ -59,7 +73,7 @@
             android:id="@+id/widget_wide_left"
             android:layout_width="0dp"
             android:layout_height="match_parent"
-            android:layout_weight="1.05"
+            android:layout_weight="0.8"
             android:gravity="center_vertical"
             android:orientation="vertical">
             <LinearLayout
@@ -91,6 +105,14 @@
                         android:scaleType="fitCenter"
                         android:src="@drawable/widget_route_path"
                         android:visibility="gone" />
+                    <ImageView
+                        android:id="@+id/widget_wide_route_provider_path_overlay"
+                        android:layout_width="match_parent"
+                        android:layout_height="match_parent"
+                        android:contentDescription="上游供应商品牌"
+                        android:importantForAccessibility="no"
+                        android:scaleType="fitCenter"
+                        android:visibility="gone" />
                 </FrameLayout>
                 <LinearLayout
                     android:layout_width="match_parent"
@@ -109,6 +131,7 @@
                         android:textSize="11sp"
                         android:fontFamily="sans-serif-medium" />
                     <TextView
+                        android:id="@+id/widget_wide_route_magpie"
                         android:layout_width="0dp"
                         android:layout_height="wrap_content"
                         android:layout_weight="1"
@@ -119,17 +142,23 @@
                         android:textColor="@color/widget_ink"
                         android:textSize="11sp"
                         android:fontFamily="sans-serif-medium" />
-                    <TextView
-                        android:id="@+id/widget_wide_route_provider"
+                    <LinearLayout
                         android:layout_width="0dp"
                         android:layout_height="wrap_content"
                         android:layout_weight="1"
-                        android:ellipsize="end"
                         android:gravity="center"
-                        android:maxLines="1"
-                        android:textColor="@color/widget_ink"
-                        android:textSize="11sp"
-                        android:fontFamily="sans-serif-medium" />
+                        android:orientation="horizontal">
+                        <TextView
+                            android:id="@+id/widget_wide_route_provider"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:ellipsize="end"
+                            android:fontFamily="sans-serif-medium"
+                            android:gravity="center"
+                            android:maxLines="1"
+                            android:textColor="@color/widget_ink"
+                            android:textSize="11sp" />
+                    </LinearLayout>
                 </LinearLayout>
                 <TextView
                     android:id="@+id/widget_wide_route_detail"
@@ -180,8 +209,8 @@
         <ImageView
             android:layout_width="1dp"
             android:layout_height="match_parent"
-            android:layout_marginStart="10dp"
-            android:layout_marginEnd="10dp"
+            android:layout_marginStart="5dp"
+            android:layout_marginEnd="5dp"
             android:layout_marginTop="4dp"
             android:layout_marginBottom="4dp"
             android:background="@color/widget_divider"
@@ -191,7 +220,7 @@
             android:id="@+id/widget_wide_right"
             android:layout_width="0dp"
             android:layout_height="match_parent"
-            android:layout_weight="1"
+            android:layout_weight="1.2"
             android:gravity="center_vertical"
             android:orientation="vertical">
             <TextView
@@ -267,6 +296,14 @@
                 android:scaleType="fitCenter"
                 android:src="@drawable/widget_route_path"
                 android:visibility="gone" />
+            <ImageView
+                android:id="@+id/widget_route_provider_path_overlay"
+                android:layout_width="match_parent"
+                android:layout_height="match_parent"
+                android:contentDescription="上游供应商品牌"
+                android:importantForAccessibility="no"
+                android:scaleType="fitCenter"
+                android:visibility="gone" />
         </FrameLayout>
         <LinearLayout
             android:id="@+id/widget_route_labels"
@@ -286,6 +323,7 @@
                 android:textColor="@color/widget_ink"
                 android:textSize="12sp" />
             <TextView
+                android:id="@+id/widget_route_magpie"
                 android:layout_width="0dp"
                 android:layout_height="wrap_content"
                 android:layout_weight="1"
@@ -296,17 +334,23 @@
                 android:text="Magpie"
                 android:textColor="@color/widget_ink"
                 android:textSize="12sp" />
-            <TextView
-                android:id="@+id/widget_route_provider"
+            <LinearLayout
                 android:layout_width="0dp"
                 android:layout_height="wrap_content"
                 android:layout_weight="1"
-                android:ellipsize="end"
-                android:fontFamily="sans-serif-medium"
                 android:gravity="center"
-                android:maxLines="1"
-                android:textColor="@color/widget_ink"
-                android:textSize="12sp" />
+                android:orientation="horizontal">
+                <TextView
+                    android:id="@+id/widget_route_provider"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:ellipsize="end"
+                    android:fontFamily="sans-serif-medium"
+                    android:gravity="center"
+                    android:maxLines="1"
+                    android:textColor="@color/widget_ink"
+                    android:textSize="12sp" />
+            </LinearLayout>
         </LinearLayout>
     </LinearLayout>
 
@@ -320,9 +364,9 @@
         android:ellipsize="end"
         android:maxLines="1"
         android:paddingLeft="10dp"
-        android:paddingTop="7dp"
+        android:paddingTop="5dp"
         android:paddingRight="10dp"
-        android:paddingBottom="7dp"
+        android:paddingBottom="5dp"
         android:textColor="@color/widget_muted"
         android:textSize="12sp"
         android:visibility="gone" />
@@ -363,9 +407,9 @@
         android:gravity="center_vertical"
         android:orientation="horizontal"
         android:paddingLeft="10dp"
-        android:paddingTop="8dp"
+        android:paddingTop="6dp"
         android:paddingRight="10dp"
-        android:paddingBottom="8dp"
+        android:paddingBottom="6dp"
         android:visibility="gone">
         <LinearLayout
             android:layout_width="wrap_content"
@@ -411,10 +455,11 @@
         android:orientation="horizontal"
         android:visibility="gone">
         <TextView
+            android:id="@+id/widget_large_quota_header_title"
             android:layout_width="0dp"
             android:layout_height="wrap_content"
             android:layout_weight="1"
-            android:text="关注的供应商额度"
+            android:text="关注额度"
             android:textColor="@color/widget_muted"
             android:textSize="11sp" />
         <TextView
@@ -452,4 +497,5 @@
         android:maxLines="1"
         android:textColor="@color/widget_muted"
         android:textSize="11sp" />
-</LinearLayout>
+    </LinearLayout>
+</FrameLayout>

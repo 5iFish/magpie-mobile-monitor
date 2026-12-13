@@ -59,6 +59,37 @@ void main() {
     },
   );
 
+  test('active supplier identity survives Dart snapshot serialization', () {
+    final now = DateTime.utc(2026, 12, 13);
+    final state = RouteMonitorState.empty().applyMessage(
+      const RouteChanged(
+        cursor: 'epoch:10',
+        kind: 'attempt',
+        active: 1,
+        route: RouteActivity(
+          id: 'demo-route',
+          agent: 'demo-agent',
+          provider: 'plugin:OPENAI/gpt-4o',
+          model: 'demo-model',
+          attempt: 1,
+          phase: 'responding',
+        ),
+      ),
+      observedAt: now,
+    );
+    final snapshot = WidgetSnapshot.fromState(
+      instance: instance,
+      routeState: state,
+      summary: null,
+      quotas: const [],
+      routeObservedAt: now,
+      usageObservedAt: null,
+      quotaObservedAt: null,
+    );
+    expect(WidgetSnapshot.decode(snapshot.encode()).route?['provider'],
+        'plugin:OPENAI/gpt-4o');
+  });
+
   test(
     'malformed nested widget fields can be recovered as a damaged snapshot',
     () {
@@ -188,6 +219,42 @@ void main() {
       }
     },
   );
+
+  test('round trips safe quota group names without changing window keys', () {
+    final quota = ProviderQuota.fromJson({
+      'provider': 'plugin/agy',
+      'name': 'Antigravity',
+      'user': 'user@example.invalid',
+      'windows': [
+        {'name': '5 hours', 'pool': 'Gemini', 'remaining': 12},
+        {'name': 'Weekly', 'pool': 'Claude/Codex', 'remaining': 68},
+        {'name': 'other', 'pool': 'private.example', 'remaining': 42},
+      ],
+    });
+    final snapshot = WidgetSnapshot.fromState(
+      instance: instance,
+      routeState: RouteMonitorState.empty(),
+      summary: null,
+      quotas: [quota],
+      routeObservedAt: null,
+      usageObservedAt: null,
+      quotaObservedAt: DateTime.utc(2026, 12, 10),
+    );
+    final encoded = snapshot.encode();
+    final restored = WidgetSnapshot.decode(encoded);
+    final keys = quota.windows.map(
+      (window) => WidgetSnapshot.windowKey(instance.id, quota, window),
+    );
+    expect(restored.windows.keys, keys);
+    expect(restored.windows.values.map((window) => window['groupName']), [
+      'Gemini',
+      'Claude/Codex',
+      null,
+    ]);
+    expect(restored.quota, isNot(contains('groupName')));
+    expect(encoded, isNot(contains('user@example.invalid')));
+    expect(encoded, isNot(contains('private.example')));
+  });
 
   test('includes a display-safe route and the selected quota window', () {
     final route = RouteActivity(

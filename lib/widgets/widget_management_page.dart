@@ -606,6 +606,8 @@ class _WidgetBindingEditorState extends State<_WidgetBindingEditor> {
   late String _gatewayId;
   late String _template;
   late String _period;
+  late String? _backgroundColor;
+  late double _backgroundAlpha;
   late final String? _legacyGatewayId;
   late final String? _legacyWindow;
   List<ProviderQuota> _quotas = const [];
@@ -626,6 +628,8 @@ class _WidgetBindingEditorState extends State<_WidgetBindingEditor> {
     gatewayId: _gatewayId,
     template: _template,
     period: _period,
+    backgroundColor: _backgroundColor,
+    backgroundAlpha: _backgroundAlpha,
     window: _template == 'quota' && _gatewayId == _legacyGatewayId
         ? _legacyWindow
         : null,
@@ -647,6 +651,10 @@ class _WidgetBindingEditorState extends State<_WidgetBindingEditor> {
         ? widget.binding.template
         : (_supportsOverview ? 'overview' : 'routes');
     _period = widget.binding.period == '7d' ? '7d' : 'today';
+    _backgroundColor = widget.binding.backgroundColor;
+    _backgroundAlpha = widget.binding.backgroundAlpha.isFinite
+        ? widget.binding.backgroundAlpha.clamp(0.35, 1.0).toDouble()
+        : 1.0;
     _legacyGatewayId = widget.binding.template == 'quota'
         ? widget.binding.gatewayId
         : null;
@@ -748,6 +756,72 @@ class _WidgetBindingEditorState extends State<_WidgetBindingEditor> {
       unawaited(_loadLocalQuotas(nextGateway));
     }
     unawaited(_requestPreview());
+  }
+
+  void _changeAppearance({String? color, double? alpha, bool resetColor = false}) {
+    if (color == _backgroundColor && alpha == null && !resetColor) return;
+    setState(() {
+      if (resetColor) _backgroundColor = null;
+      if (color != null) _backgroundColor = color;
+      if (alpha != null) _backgroundAlpha = alpha.clamp(0.35, 1.0).toDouble();
+    });
+    unawaited(_requestPreview());
+  }
+
+  Future<void> _chooseCustomBackground() async {
+    final controller = TextEditingController(text: _backgroundColor ?? '#');
+    var invalid = false;
+    try {
+      final color = await showDialog<String>(
+        context: context,
+        builder: (dialogContext) => StatefulBuilder(
+          builder: (context, setDialogState) => AlertDialog(
+            title: const Text('自定义背景色'),
+            content: TextField(
+              controller: controller,
+              autofocus: true,
+              keyboardType: TextInputType.text,
+              textCapitalization: TextCapitalization.characters,
+              decoration: InputDecoration(
+                labelText: 'Hex 颜色',
+                hintText: '#6750A4',
+                errorText: invalid ? '请输入 #RRGGBB 格式的颜色' : null,
+              ),
+              onChanged: (_) {
+                if (invalid) setDialogState(() => invalid = false);
+              },
+              onSubmitted: (value) {
+                if (RegExp(r'^#[0-9a-fA-F]{6}$').hasMatch(value.trim())) {
+                  Navigator.pop(dialogContext, value.trim().toUpperCase());
+                } else {
+                  setDialogState(() => invalid = true);
+                }
+              },
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(dialogContext),
+                child: const Text('取消'),
+              ),
+              FilledButton(
+                onPressed: () {
+                  final value = controller.text.trim();
+                  if (RegExp(r'^#[0-9a-fA-F]{6}$').hasMatch(value)) {
+                    Navigator.pop(dialogContext, value.toUpperCase());
+                  } else {
+                    setDialogState(() => invalid = true);
+                  }
+                },
+                child: const Text('应用'),
+              ),
+            ],
+          ),
+        ),
+      );
+      if (color != null && mounted) _changeAppearance(color: color);
+    } finally {
+      controller.dispose();
+    }
   }
 
   Future<void> _requestPreview() async {
@@ -923,6 +997,71 @@ class _WidgetBindingEditorState extends State<_WidgetBindingEditor> {
                   onManage: _hasGateway ? _openFollows : null,
                 ),
               ],
+              const SizedBox(height: 22),
+              _SectionHeading(
+                title: '背景外观',
+                helper: '仅更改这张卡片的背景，不会降低文字、图标和进度条的不透明度。',
+              ),
+              const SizedBox(height: 9),
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                children: [
+                  ChoiceChip(
+                    label: const Text('跟随系统'),
+                    selected: _backgroundColor == null,
+                    onSelected: (_) => _changeAppearance(resetColor: true),
+                  ),
+                  for (final preset in const <(String, String)>[
+                    ('浅色', '#F5F2FF'),
+                    ('深色', '#24232A'),
+                    ('天空蓝', '#D7ECFF'),
+                    ('薄荷绿', '#E3F0E5'),
+                  ])
+                    ChoiceChip(
+                      avatar: CircleAvatar(
+                        radius: 8,
+                        backgroundColor: Color(
+                          int.parse('FF${preset.$2.substring(1)}', radix: 16),
+                        ),
+                      ),
+                      label: Text(preset.$1),
+                      selected: _backgroundColor == preset.$2,
+                      onSelected: (_) =>
+                          _changeAppearance(color: preset.$2),
+                    ),
+                  ActionChip(
+                    avatar: const Icon(Icons.colorize_rounded, size: 17),
+                    label: Text(
+                      _backgroundColor == null ||
+                              const ['#F5F2FF', '#24232A', '#D7ECFF', '#E3F0E5']
+                                  .contains(_backgroundColor)
+                          ? '自定义颜色'
+                          : _backgroundColor!,
+                    ),
+                    onPressed: _chooseCustomBackground,
+                  ),
+                ],
+              ),
+              const SizedBox(height: 13),
+              Row(
+                children: [
+                  const Expanded(child: Text('背景不透明度')),
+                  Text('${(_backgroundAlpha * 100).round()}%'),
+                ],
+              ),
+              Slider(
+                value: _backgroundAlpha.clamp(0.35, 1.0),
+                min: 0.35,
+                max: 1,
+                divisions: 13,
+                label: '${(_backgroundAlpha * 100).round()}%',
+                onChanged: (value) => _changeAppearance(alpha: value),
+              ),
+              Text(
+                '半透明仅透出桌面背景，形成玻璃感；Android 小组件不能跨启动器模糊壁纸，不是真正毛玻璃。',
+                style: Theme.of(context).textTheme.bodySmall,
+              ),
             ],
           ),
         ),
@@ -1337,7 +1476,7 @@ class _QuotaFollowSummary extends StatelessWidget {
                 Text(
                   loading
                       ? '正在读取本地额度记录…'
-                      : '已关注 ${watched.length} 个订阅账号 · 每张卡片最多显示 ${follows.maxItems} 家供应商',
+                      : '已关注 ${watched.length} 个订阅账号 · 每张卡片最多显示 ${follows.maxItems} 组额度',
                   style: Theme.of(context).textTheme.bodySmall,
                 ),
                 if (unresolved > 0) ...[

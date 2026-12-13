@@ -5,9 +5,15 @@ import android.appwidget.AppWidgetManager
 import android.appwidget.AppWidgetProvider
 import android.content.Context
 import android.content.Intent
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Color
 import android.net.Uri
 import android.os.Bundle
 import android.os.SystemClock
+import android.text.SpannableStringBuilder
+import android.text.Spanned
+import android.text.style.ForegroundColorSpan
 import android.view.View
 import android.widget.RemoteViews
 import androidx.work.*
@@ -130,6 +136,25 @@ open class MagpieWidgetProvider : AppWidgetProvider() {
         ): RemoteViews {
             val view = RemoteViews(context.packageName, R.layout.magpie_widget)
             val config = configuration ?: store.ensureDefaultBinding(widget)
+            val appearance = WidgetAppearance.from(config)
+            val foregroundColor = appearance.color?.let(::widgetAppearanceForeground)
+            if (appearance.color != null || appearance.alpha < 1f) {
+                view.setInt(R.id.widget_root, "setBackgroundColor", Color.TRANSPARENT)
+                view.setViewVisibility(R.id.widget_background_layer, View.VISIBLE)
+                view.setImageViewBitmap(
+                    R.id.widget_background_layer,
+                    widgetBackgroundBitmap(
+                        context.resources.displayMetrics.density,
+                        width,
+                        height,
+                        appearance.color ?: context.getColor(R.color.widget_paper),
+                        appearance.alpha,
+                    ),
+                )
+            } else {
+                view.setInt(R.id.widget_root, "setBackgroundResource", R.drawable.widget_background)
+                view.setViewVisibility(R.id.widget_background_layer, View.GONE)
+            }
             val id = config.optString("id")
             val requestedKind = config.optString("template", store.defaultTemplateFor(widget))
             val period = config.optString("period", "today")
@@ -168,6 +193,7 @@ open class MagpieWidgetProvider : AppWidgetProvider() {
             val configuredHere = widgetPreferences.optBoolean("configured") &&
                 widgetPreferences.optJSONObject("followed")?.has(id) == true
             val followedQuotaMode = kind == "quota" && account != null && (configuredHere || config.str("window") == null)
+            val compactQuota = wideOverviewMode || width < 220 * fontScale.coerceAtLeast(1f)
             val needsFollowedQuotas = followedQuotaMode || wideOverviewMode || largeOverviewMode
             val followedQuotaRows = if (needsFollowedQuotas) followedQuotaRows(s, id, widgetPreferences) else emptyList()
             val hasFollowing = widgetPreferences.optJSONObject("followed")?.optJSONArray(id)?.let { array ->
@@ -259,7 +285,7 @@ open class MagpieWidgetProvider : AppWidgetProvider() {
                         stale -> "待更新"
                         else -> "空闲"
                     }
-                    listOfNotNull(account?.str("name"), statusTag).joinToString(" · ")
+                    listOfNotNull(account.str("name"), statusTag).joinToString(" · ")
                 }
                 kind == "routes" && activeRoute && !showStations ->
                     listOfNotNull(route?.str("agent"), route?.str("provider")).joinToString(" → ").ifEmpty { value }
@@ -268,8 +294,13 @@ open class MagpieWidgetProvider : AppWidgetProvider() {
 
             val density = context.resources.displayMetrics.density
             val side = ((if (tier == WidgetSizeTier.SMALL) 12 else 14) * density).toInt()
-            val inset = if (kind == "routes" && activeRoute && height < 150) (6 * density).toInt() else side
-            view.setViewPadding(R.id.widget_root, side, inset, side, inset)
+            val inset = when {
+                kind == "routes" && activeRoute && height < 150 -> (6 * density).toInt()
+                wideOverviewMode || largeOverviewMode -> (8 * density).toInt()
+                followedQuotaMode && height < 150 -> (6 * density).toInt()
+                else -> side
+            }
+            view.setViewPadding(R.id.widget_content, side, inset, side, inset)
 
             view.setTextViewText(R.id.widget_title, title)
             view.setTextViewText(R.id.widget_value, value)
@@ -312,7 +343,8 @@ open class MagpieWidgetProvider : AppWidgetProvider() {
                 view.setViewVisibility(R.id.widget_wide_flight, if (activeRoute && fly) View.VISIBLE else View.GONE)
                 view.setViewVisibility(R.id.widget_wide_flight_still, if (activeRoute && !fly) View.VISIBLE else View.GONE)
                 view.setTextViewText(R.id.widget_wide_route_agent, route?.str("agent") ?: "Agent")
-                view.setTextViewText(R.id.widget_wide_route_provider, route?.str("provider") ?: "等待上游")
+                view.setTextViewText(R.id.widget_wide_route_provider, WidgetProviderIcon.label(route?.str("provider")))
+                setProviderPathOverlay(context, view, R.id.widget_wide_route_provider_path_overlay, route?.str("provider"), activeRoute, foregroundColor)
                 view.setTextViewText(
                     R.id.widget_wide_route_detail,
                     listOfNotNull(routeDetail.takeIf { it.isNotBlank() }, "今日 $tokensNumber").joinToString(" · "),
@@ -341,7 +373,7 @@ open class MagpieWidgetProvider : AppWidgetProvider() {
                     view.setViewVisibility(R.id.widget_wide_quota_empty, View.GONE)
                     view.setViewVisibility(R.id.widget_wide_quota_list, View.VISIBLE)
                     for (row in wideRows) {
-                        view.addView(R.id.widget_wide_quota_list, quotaRowView(context, row, now, showReset = false))
+                        view.addView(R.id.widget_wide_quota_list, compactQuotaRowView(context, row, foregroundColor))
                     }
                 }
             } else {
@@ -360,7 +392,8 @@ open class MagpieWidgetProvider : AppWidgetProvider() {
             view.setViewVisibility(R.id.widget_flight_still, if (showMainStage && !fly) View.VISIBLE else View.GONE)
             view.setViewVisibility(R.id.widget_route_labels, if (showMainStage && (showStations || largeOverviewMode)) View.VISIBLE else View.GONE)
             view.setTextViewText(R.id.widget_route_agent, route?.str("agent") ?: "Agent")
-            view.setTextViewText(R.id.widget_route_provider, route?.str("provider") ?: "等待上游")
+            view.setTextViewText(R.id.widget_route_provider, WidgetProviderIcon.label(route?.str("provider")))
+            setProviderPathOverlay(context, view, R.id.widget_route_provider_path_overlay, route?.str("provider"), showMainStage, foregroundColor)
             view.setTextViewText(
                 R.id.widget_route_time,
                 if (refreshing) "刷新中…" else observed?.let { "更新于 " + stamp.format(it).takeLast(5) },
@@ -392,21 +425,26 @@ open class MagpieWidgetProvider : AppWidgetProvider() {
                 view.setTextViewText(R.id.widget_large_tokens_meta, tokenMeta)
             }
             view.setViewVisibility(R.id.widget_large_quota_header, if (largeOverviewMode) View.VISIBLE else View.GONE)
-            if (largeOverviewMode) {
-                view.setTextViewText(
-                    R.id.widget_large_quota_count,
-                    if (followedQuotaRows.isEmpty()) "去关注 →" else "${followedQuotaRows.size} 家",
-                )
-            }
 
             // 4) Vertical quota list (used by quota template AND 4x4 overview)
             if (followedQuotaMode || largeOverviewMode) {
                 val capacity = if (largeOverviewMode) {
-                    minOf(userMaxQuota, widgetOverviewQuotaCapacity(WidgetSizeTier.LARGE, activeRoute, height, fontScale))
+                    minOf(userMaxQuota, widgetOverviewQuotaCapacity(WidgetSizeTier.LARGE, activeRoute, height, fontScale, compactQuota))
                 } else {
-                    minOf(userMaxQuota, widgetQuotaItemCapacity(height, fontScale))
+                    minOf(userMaxQuota, widgetQuotaItemCapacity(height, fontScale, compactQuota))
                 }
                 val visibleRows = followedQuotaRows.take(capacity)
+                if (largeOverviewMode) {
+                    val extraCount = (followedQuotaRows.size - visibleRows.size).coerceAtLeast(0)
+                    view.setTextViewText(
+                        R.id.widget_large_quota_count,
+                        when {
+                            followedQuotaRows.isEmpty() -> "去关注 →"
+                            extraCount > 0 -> "${visibleRows.size}/${followedQuotaRows.size} 组 · +$extraCount"
+                            else -> "${followedQuotaRows.size} 组"
+                        },
+                    )
+                }
                 if (visibleRows.isEmpty()) {
                     view.setViewVisibility(R.id.widget_quota_list, View.GONE)
                     view.setTextViewText(
@@ -417,9 +455,10 @@ open class MagpieWidgetProvider : AppWidgetProvider() {
                 } else {
                     view.setViewVisibility(R.id.widget_quota_empty, View.GONE)
                     view.setViewVisibility(R.id.widget_quota_list, View.VISIBLE)
-                    val showReset = largeOverviewMode || tier != WidgetSizeTier.SMALL
                     for (row in visibleRows) {
-                        view.addView(R.id.widget_quota_list, quotaRowView(context, row, now, showReset = showReset))
+                        val rowView = if (compactQuota) compactQuotaRowView(context, row, foregroundColor)
+                            else quotaRowView(context, row, now, foregroundColor)
+                        view.addView(R.id.widget_quota_list, rowView)
                     }
                 }
             } else {
@@ -472,6 +511,9 @@ open class MagpieWidgetProvider : AppWidgetProvider() {
                 view.setOnClickPendingIntent(R.id.widget_route_time, refreshPending)
                 view.setOnClickPendingIntent(R.id.widget_refresh_btn, refreshPending)
             }
+            widgetTextViews.forEach { (viewId, defaultColor) ->
+                view.setTextColor(viewId, foregroundColor ?: context.getColor(defaultColor))
+            }
             return view
         }
 
@@ -500,81 +542,166 @@ open class MagpieWidgetProvider : AppWidgetProvider() {
             )
         }
 
+        private val widgetTextViews = mapOf(
+            R.id.widget_title to R.color.widget_accent,
+            R.id.widget_elapsed to R.color.widget_muted,
+            R.id.widget_wide_route_agent to R.color.widget_ink,
+            R.id.widget_wide_route_magpie to R.color.widget_ink,
+            R.id.widget_wide_route_provider to R.color.widget_ink,
+            R.id.widget_wide_route_detail to R.color.widget_muted,
+            R.id.widget_wide_tokens_label to R.color.widget_muted,
+            R.id.widget_wide_tokens_value to R.color.widget_ink,
+            R.id.widget_wide_tokens_meta to R.color.widget_muted,
+            R.id.widget_wide_quota_header to R.color.widget_muted,
+            R.id.widget_value to R.color.widget_ink,
+            R.id.widget_route_agent to R.color.widget_ink,
+            R.id.widget_route_magpie to R.color.widget_ink,
+            R.id.widget_route_provider to R.color.widget_ink,
+            R.id.widget_detail to R.color.widget_ink,
+            R.id.widget_route_time to R.color.widget_muted,
+            R.id.widget_large_quota_header_title to R.color.widget_muted,
+            R.id.widget_large_quota_count to R.color.widget_accent,
+            R.id.widget_quota_empty to R.color.widget_muted,
+            R.id.widget_time to R.color.widget_muted,
+        )
+
+        private fun setProviderPathOverlay(
+            context: Context,
+            view: RemoteViews,
+            imageId: Int,
+            provider: String?,
+            visible: Boolean,
+            foregroundColor: Int?,
+        ) {
+            if (!visible) {
+                view.setViewVisibility(imageId, View.GONE)
+                return
+            }
+            val density = context.resources.displayMetrics.density
+            val width = (300 * density).roundToInt().coerceAtLeast(1)
+            val height = (84 * density).roundToInt().coerceAtLeast(1)
+            val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+            val iconResource = WidgetProviderIcon.resource(provider)
+            val icon = context.getDrawable(iconResource)
+            if (WidgetProviderIcon.monochrome(iconResource)) {
+                icon?.mutate()?.setTint(foregroundColor ?: context.getColor(R.color.widget_ink))
+            }
+            val iconSize = (28 * density).roundToInt().coerceAtLeast(1)
+            val centerX = (250 * density).roundToInt()
+            val centerY = (60 * density).roundToInt()
+            icon?.setBounds(
+                centerX - iconSize / 2,
+                centerY - iconSize / 2,
+                centerX + iconSize / 2,
+                centerY + iconSize / 2,
+            )
+            icon?.draw(Canvas(bitmap))
+            view.setImageViewBitmap(imageId, bitmap)
+            view.setContentDescription(imageId, "${WidgetProviderIcon.label(provider)} 品牌图标")
+            view.setViewVisibility(imageId, View.VISIBLE)
+        }
+
+        private val quotaColumns = listOf(R.id.widget_quota_first, R.id.widget_quota_second)
+
+        private fun compactQuotaRowView(context: Context, row: WidgetQuotaRow, foregroundColor: Int?): RemoteViews {
+            val rowView = RemoteViews(context.packageName, R.layout.widget_quota_compact_item)
+            rowView.setTextViewText(R.id.widget_quota_label, row.label)
+            foregroundColor?.let { rowView.setTextColor(R.id.widget_quota_label, it) }
+            val summary = SpannableStringBuilder()
+            row.readings.forEachIndexed { index, reading ->
+                if (index > 0) summary.append(" · ")
+                val start = summary.length
+                summary.append(reading.label)
+                summary.setSpan(
+                    ForegroundColorSpan(foregroundColor ?: context.getColor(quotaTextColor(reading.percent))),
+                    start, summary.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE,
+                )
+                val column = quotaColumns[index]
+                val bar = RemoteViews(context.packageName, R.layout.widget_quota_bar)
+                setQuotaBar(bar, reading.percent)
+                rowView.setViewVisibility(column, View.VISIBLE)
+                rowView.addView(column, bar)
+            }
+            if (row.readings.none { it.percent != null }) {
+                rowView.setViewVisibility(R.id.widget_quota_compact_bars, View.GONE)
+            }
+            rowView.setTextViewText(R.id.widget_quota_compact_remaining, summary)
+            return rowView
+        }
+
         private fun quotaRowView(
             context: Context,
-            row: QuotaItem,
+            row: WidgetQuotaRow,
             now: Instant,
-            showReset: Boolean,
+            foregroundColor: Int?,
         ): RemoteViews {
             val rowView = RemoteViews(context.packageName, R.layout.widget_quota_item)
             rowView.setTextViewText(R.id.widget_quota_label, row.label)
-            rowView.setTextViewText(R.id.widget_quota_remaining, row.remaining)
-            val resetText = if (showReset && row.resetAt != null) widgetResetCountdown(now, row.resetAt) else null
-            rowView.setTextViewText(R.id.widget_quota_reset, resetText.orEmpty())
-            rowView.setViewVisibility(R.id.widget_quota_reset, if (resetText != null) View.VISIBLE else View.GONE)
-            val pct = row.percent
-            if (pct != null && !row.unlimited) {
-                val progress = pct.roundToInt().coerceIn(0, 100)
-                val danger = pct <= 5.0
-                val warn = !danger && pct <= 20.0
-                rowView.setViewVisibility(R.id.widget_quota_bar_wrap, View.VISIBLE)
-                rowView.setViewVisibility(R.id.widget_quota_bar_normal, if (!warn && !danger) View.VISIBLE else View.GONE)
-                rowView.setViewVisibility(R.id.widget_quota_bar_warn, if (warn) View.VISIBLE else View.GONE)
-                rowView.setViewVisibility(R.id.widget_quota_bar_danger, if (danger) View.VISIBLE else View.GONE)
-                rowView.setProgressBar(R.id.widget_quota_bar_normal, 100, progress, false)
-                rowView.setProgressBar(R.id.widget_quota_bar_warn, 100, progress, false)
-                rowView.setProgressBar(R.id.widget_quota_bar_danger, 100, progress, false)
-                rowView.setTextColor(
+            foregroundColor?.let { rowView.setTextColor(R.id.widget_quota_label, it) }
+            row.readings.forEachIndexed { index, reading ->
+                val column = quotaColumns[index]
+                val block = RemoteViews(context.packageName, R.layout.widget_quota_window)
+                block.setTextViewText(R.id.widget_quota_remaining, reading.label)
+                block.setTextColor(
                     R.id.widget_quota_remaining,
-                    context.getColor(
-                        when {
-                            danger -> R.color.widget_danger
-                            warn -> R.color.widget_warn
-                            else -> R.color.widget_ink
-                        },
-                    ),
+                    foregroundColor ?: context.getColor(quotaTextColor(reading.percent)),
                 )
-            } else {
-                rowView.setViewVisibility(R.id.widget_quota_bar_wrap, View.GONE)
-                rowView.setTextColor(R.id.widget_quota_remaining, context.getColor(R.color.widget_muted))
+                reading.resetAt?.let { resetAt ->
+                    val reset = widgetResetCountdown(now, resetAt)
+                    block.setTextViewText(R.id.widget_quota_reset, reset)
+                    foregroundColor?.let { block.setTextColor(R.id.widget_quota_reset, it) }
+                    block.setContentDescription(R.id.widget_quota_reset, if (resetAt > now) "$reset 后重置" else reset)
+                    block.setViewVisibility(R.id.widget_quota_reset, View.VISIBLE)
+                }
+                setQuotaBar(block, reading.percent)
+                rowView.setViewVisibility(column, View.VISIBLE)
+                rowView.addView(column, block)
             }
             return rowView
         }
 
-        private data class QuotaItem(
-            val provider: String,
-            val label: String,
-            val remaining: String,
-            val percent: Double?,
-            val key: String,
-            val resetAt: Instant?,
-            val unlimited: Boolean,
-        )
+        private fun quotaBar(percent: Double): Int = when {
+            percent <= 5.0 -> R.id.widget_quota_bar_danger
+            percent <= 20.0 -> R.id.widget_quota_bar_warn
+            else -> R.id.widget_quota_bar_normal
+        }
 
-        // Filter by watched *account* first. Of the accounts the user actually
-        // follows, one lowest window represents each provider on the desktop.
-        private fun followedQuotaRows(snapshot: JSONObject, id: String, preferences: JSONObject): List<QuotaItem> {
+        private fun quotaTextColor(percent: Double?): Int = when (percent?.let(::quotaBar)) {
+            R.id.widget_quota_bar_danger -> R.color.widget_danger
+            R.id.widget_quota_bar_warn -> R.color.widget_warn_text
+            null -> R.color.widget_muted
+            else -> R.color.widget_ink
+        }
+
+        private fun setQuotaBar(view: RemoteViews, percent: Double?) {
+            if (percent == null) return
+            val bar = quotaBar(percent)
+            view.setViewVisibility(R.id.widget_quota_bar_wrap, View.VISIBLE)
+            view.setViewVisibility(bar, View.VISIBLE)
+            view.setProgressBar(bar, 100, percent.roundToInt().coerceIn(0, 100), false)
+        }
+
+        private fun followedQuotaRows(snapshot: JSONObject, id: String, preferences: JSONObject): List<WidgetQuotaRow> {
             val followed = preferences.optJSONObject("followed")?.optJSONArray(id) ?: return emptyList()
             val accounts = (0 until followed.length()).mapNotNull { followed.optString(it).takeIf(String::isNotBlank) }.toSet()
             if (accounts.isEmpty()) return emptyList()
             val windows = snapshot.optJSONObject("windows") ?: return emptyList()
-            val order = compareBy<QuotaItem>({ it.percent ?: Double.POSITIVE_INFINITY }, { it.label }, { it.key })
-            val strictest = mutableMapOf<String, QuotaItem>()
-            for (key in windows.keys()) {
-                val window = windows.optJSONObject(key) ?: continue
-                if (window.str("supplierKey") !in accounts) continue
-                val provider = window.str("provider") ?: window.str("name") ?: continue
-                val label = listOfNotNull(window.str("name") ?: provider, window.str("windowName")).joinToString(" · ")
-                val percent = (window.opt("remainingPercent") as? Number)?.toDouble()?.takeIf { it.isFinite() }
-                val display = window.str("display")
-                val unlimited = display == "不限量"
-                val remaining = display ?: percent?.let(::widgetQuotaPercent) ?: "暂无读数"
-                val resetAt = window.str("resetAt")?.let { raw -> runCatching { Instant.parse(raw) }.getOrNull() }
-                val item = QuotaItem(provider, label, remaining, percent, key, resetAt, unlimited)
-                val previous = strictest[provider]
-                if (previous == null || order.compare(item, previous) < 0) strictest[provider] = item
-            }
-            return strictest.values.sortedWith(order)
+            val readings = windows.keys().asSequence().mapNotNull { key ->
+                val window = windows.optJSONObject(key) ?: return@mapNotNull null
+                val account = window.str("supplierKey") ?: return@mapNotNull null
+                val provider = window.str("provider") ?: window.str("name") ?: return@mapNotNull null
+                WidgetQuotaWindow(
+                    account = account,
+                    provider = provider,
+                    name = window.str("name") ?: provider,
+                    windowName = window.str("windowName").orEmpty(),
+                    groupName = window.opt("groupName") as? String,
+                    percent = (window.opt("remainingPercent") as? Number)?.toDouble(),
+                    display = window.str("display"),
+                    resetAt = window.str("resetAt")?.let { raw -> runCatching { Instant.parse(raw) }.getOrNull() },
+                )
+            }.toList()
+            return aggregateWidgetQuotas(readings, accounts)
         }
 
         private val stamp = DateTimeFormatter.ofPattern("MM-dd HH:mm").withZone(ZoneId.systemDefault())
@@ -597,11 +724,15 @@ internal fun widgetQuotaPercent(remaining: Double): String {
     return "$rounded%"
 }
 
-internal fun widgetQuotaItemCapacity(height: Int, fontScale: Float = 1f): Int {
+private fun widgetQuotaRowHeight(scale: Float, compact: Boolean): Int =
+    if (compact) ceil(12 * scale).toInt() + 9 else ceil(26 * scale).toInt() + 8
+
+internal fun widgetQuotaItemCapacity(height: Int, fontScale: Float = 1f, compact: Boolean = false): Int {
     val scale = fontScale.coerceAtLeast(1f)
-    val fixed = 28 + ceil(14 * scale).toInt() + if (height >= 95) ceil(17 * scale).toInt() else 0
-    val row = maxOf(22, ceil(16 * scale).toInt())
-    return ((height - fixed) / row).coerceIn(1, 5)
+    val insets = if (height < 150) 12 else 28
+    val header = if (height >= 100) maxOf(22, ceil(16 * scale).toInt()) else ceil(16 * scale).toInt()
+    val footer = if (height >= 95) ceil(18 * scale).toInt() else 0
+    return ((height - insets - header - footer) / widgetQuotaRowHeight(scale, compact)).coerceIn(1, 5)
 }
 
 internal fun widgetOverviewQuotaCapacity(
@@ -609,19 +740,18 @@ internal fun widgetOverviewQuotaCapacity(
     activeRoute: Boolean,
     height: Int,
     fontScale: Float = 1f,
+    compact: Boolean = false,
 ): Int {
     val scale = fontScale.coerceAtLeast(1f)
-    val row = maxOf(26, ceil(22 * scale).toInt())
     return when (tier) {
         WidgetSizeTier.SMALL -> 1
         WidgetSizeTier.MEDIUM -> {
-            val fixed = 28 + ceil(32 * scale).toInt()
-            ((height - fixed) / row).coerceIn(1, 3)
+            val fixed = 16 + 22 + 4 + ceil(33 * scale).toInt()
+            ((height - fixed) / widgetQuotaRowHeight(scale, compact = true)).coerceIn(1, 3)
         }
         WidgetSizeTier.LARGE -> {
-            val topBudget = if (activeRoute) 186 else 132
-            val fixed = topBudget + ceil(24 * scale).toInt()
-            ((height - fixed) / row).coerceIn(2, 5)
+            val fixed = if (activeRoute) 102 + ceil(96 * scale).toInt() else 87 + ceil(75 * scale).toInt()
+            ((height - fixed) / widgetQuotaRowHeight(scale, compact)).coerceIn(1, 5)
         }
     }
 }

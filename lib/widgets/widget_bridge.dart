@@ -29,6 +29,8 @@ class WidgetBinding {
     this.widthDp,
     this.heightDp,
     this.sizeTier,
+    this.backgroundColor,
+    this.backgroundAlpha = 1,
   });
   final int widgetId;
   final String gatewayId;
@@ -38,6 +40,8 @@ class WidgetBinding {
   final int? widthDp;
   final int? heightDp;
   final String? sizeTier;
+  final String? backgroundColor;
+  final double backgroundAlpha;
 
   String get effectiveSizeTier {
     if (sizeTier == 'small' || sizeTier == 'medium' || sizeTier == 'large') {
@@ -68,6 +72,10 @@ class WidgetBinding {
     'template': template,
     'period': period,
     'window': ?window,
+    'backgroundColor': ?backgroundColor,
+    'backgroundAlpha': backgroundAlpha.isFinite
+        ? backgroundAlpha.clamp(0.35, 1.0)
+        : 1.0,
   };
 
   factory WidgetBinding.fromMap(Map<dynamic, dynamic> row) => WidgetBinding(
@@ -79,6 +87,14 @@ class WidgetBinding {
     widthDp: row['widthDp'] as int?,
     heightDp: row['heightDp'] as int?,
     sizeTier: row['sizeTier'] as String?,
+    backgroundColor: row['backgroundColor'] is String &&
+            RegExp(r'^#[0-9a-fA-F]{6}$').hasMatch(row['backgroundColor'] as String)
+        ? (row['backgroundColor'] as String).toUpperCase()
+        : null,
+    backgroundAlpha: row['backgroundAlpha'] is num &&
+            (row['backgroundAlpha'] as num).toDouble().isFinite
+        ? (row['backgroundAlpha'] as num).toDouble().clamp(0.35, 1.0).toDouble()
+        : 1.0,
   );
 }
 

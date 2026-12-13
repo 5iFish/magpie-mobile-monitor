@@ -36,6 +36,81 @@ class WidgetStoreInstrumentedTest : IsolatedWidgetTest() {
         assertEquals(9, store.snapshots(secondId).getInt("settledTokens"))
     }
 
+    fun testAppearanceMigratesDefaultsAndPersistsPerWidgetAcrossStoreInstances() {
+        store = WidgetStore(context, widgetIdProvider = { intArrayOf(firstWidget, secondWidget) }, widgetRenderer = {})
+        store.register(channels)
+        catalog(firstId to account("Test A"), secondId to account("Test B"))
+        widgets("saveBinding", mapOf("widgetId" to firstWidget, "id" to firstId, "template" to "routes", "period" to "today"))
+        widgets("saveBinding", mapOf(
+            "widgetId" to secondWidget,
+            "id" to secondId,
+            "template" to "overview",
+            "period" to "today",
+            "backgroundColor" to "#123456",
+            "backgroundAlpha" to 0.6,
+        ))
+
+        assertEquals(WidgetAppearance(null, 1f), WidgetAppearance.from(store.binding(firstWidget)))
+        assertEquals(WidgetAppearance(0xFF123456.toInt(), 0.6f), WidgetAppearance.from(store.binding(secondWidget)))
+        val rows = widgets("bindings", null) as List<*>
+        val second = rows.filterIsInstance<Map<*, *>>().single { it["widgetId"] == secondWidget }
+        assertEquals("#123456", second["backgroundColor"])
+        assertEquals(0.6, second["backgroundAlpha"])
+
+        store = WidgetStore(context, widgetIdProvider = { intArrayOf(firstWidget, secondWidget) }, widgetRenderer = {})
+        assertEquals(WidgetAppearance(null, 1f), WidgetAppearance.from(store.binding(firstWidget)))
+        assertEquals(WidgetAppearance(0xFF123456.toInt(), 0.6f), WidgetAppearance.from(store.binding(secondWidget)))
+        store.redraw()
+        assertEquals(WidgetAppearance(0xFF123456.toInt(), 0.6f), WidgetAppearance.from(store.binding(secondWidget)))
+
+        store.preferences.edit().putString(
+            "widget.$secondWidget",
+            JSONObject(store.binding(secondWidget).toString())
+                .put("backgroundColor", "not-a-color")
+                .put("backgroundAlpha", -3)
+                .toString(),
+        ).commit()
+        assertEquals(WidgetAppearance(null, WidgetAppearance.MIN_ALPHA), WidgetAppearance.from(store.binding(secondWidget)))
+        store.preferences.edit().putString(
+            "widget.$secondWidget",
+            JSONObject(store.binding(secondWidget).toString())
+                .put("backgroundColor", "#123456")
+                .put("backgroundAlpha", 0.6)
+                .toString(),
+        ).commit()
+
+        try {
+            widgets("saveBinding", mapOf(
+                "widgetId" to secondWidget,
+                "id" to secondId,
+                "template" to "overview",
+                "period" to "today",
+                "backgroundColor" to "not-a-color",
+                "backgroundAlpha" to 0.7,
+            ))
+            fail("Invalid custom color accepted")
+        } catch (error: io.flutter.plugin.common.FlutterException) {
+            assertEquals("widget_storage", error.code)
+        }
+        assertEquals(WidgetAppearance(0xFF123456.toInt(), 0.6f), WidgetAppearance.from(store.binding(secondWidget)))
+    }
+
+    fun testPendingGatewaySelectionPreservesAppearanceAndPeriod() {
+        store = WidgetStore(context, widgetIdProvider = { intArrayOf(firstWidget) }, widgetRenderer = {})
+        store.preferences.edit().putString("catalog", JSONObject().toString())
+            .putString("widget.$firstWidget", JSONObject()
+                .put("id", "").put("template", "tokens").put("period", "7d")
+                .put("pendingGateway", true).put("backgroundColor", "#123456")
+                .put("backgroundAlpha", 0.7).toString()).commit()
+        store.preferences.edit().putString("catalog", JSONObject()
+            .put(firstId, account("Test A").put("selected", true)).toString()).commit()
+        val bound = store.ensureDefaultBinding(firstWidget)
+        assertEquals(firstId, bound.getString("id"))
+        assertEquals("7d", bound.getString("period"))
+        assertFalse(bound.optBoolean("pendingGateway"))
+        assertEquals(WidgetAppearance(0xFF123456.toInt(), 0.7f), WidgetAppearance.from(bound))
+    }
+
     fun testCatalogRotationConflictAndTargetedClearPreserveOtherSnapshots() {
         catalog(firstId to account("A"), secondId to account("B", 4))
         val a = snapshot(firstId, 13)

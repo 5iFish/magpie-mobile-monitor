@@ -193,7 +193,7 @@ class _QuotaFollowPageState extends State<QuotaFollowPage> {
                                   ),
                                 ),
                                 Text(
-                                  '$_maxItems 家',
+                                  '$_maxItems 组',
                                   style: Theme.of(context).textTheme.labelLarge
                                       ?.copyWith(color: colors.primary),
                                 ),
@@ -201,7 +201,7 @@ class _QuotaFollowPageState extends State<QuotaFollowPage> {
                             ),
                             const SizedBox(height: 4),
                             Text(
-                              '仅限制桌面卡片最多显示几家供应商，不限制关注的订阅账号数量。',
+                              '此设置限制桌面卡片显示的额度组数。可关注任意数量的订阅账号。',
                               style: Theme.of(context).textTheme.bodySmall,
                             ),
                             const SizedBox(height: 13),

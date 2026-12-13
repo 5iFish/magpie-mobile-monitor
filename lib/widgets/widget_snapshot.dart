@@ -96,7 +96,8 @@ class WidgetSnapshot {
           ? (windows.isEmpty
                 ? null
                 : (Map<String, Object?>.from(windows.values.first as Map)
-                    ..remove('supplierKey')))
+                    ..remove('supplierKey')
+                    ..remove('groupName')))
           : old?.quota,
       windows: windows,
       periods: periods,
@@ -233,6 +234,9 @@ class WidgetSnapshot {
       final supplierKey = QuotaFollowPreferences.identity(id, provider);
       for (final window in provider.windows) {
         final key = windowKey(id, provider, window);
+        final group = window.textOnly || window.lane.isNotEmpty
+            ? null
+            : safeQuotaPool(window.pool);
         result[key] = {
           'provider': _label(provider.provider),
           'name': _label(
@@ -242,6 +246,7 @@ class WidgetSnapshot {
           ),
           'windowName': _label(window.name),
           'supplierKey': supplierKey,
+          'groupName': ?group,
           'remainingPercent': window.remainingPercent,
           'display': window.unlimited ? '不限量' : _safe(window.display),
           'resetAt': _iso(window.resetAt),
@@ -281,6 +286,7 @@ class WidgetSnapshot {
       if (value['supplierKey'] case final String key
           when RegExp(r'^[0-9a-f]{64}$').hasMatch(key))
         'supplierKey': key,
+      'groupName': ?safeQuotaPool(value['groupName']),
       'name': _string(value['name']),
       'windowName': _string(value['windowName']),
       'remainingPercent': value['remainingPercent'] is num

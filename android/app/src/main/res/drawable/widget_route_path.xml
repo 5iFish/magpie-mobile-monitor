@@ -11,8 +11,6 @@
     <path android:fillColor="@color/widget_paper" android:strokeColor="@color/widget_ink" android:strokeWidth="1.4" android:pathData="M141,42h18q9,0 9,9v18q0,9 -9,9h-18q-9,0 -9,-9v-18q0,-9 9,-9Z" />
     <path android:fillColor="@color/widget_ink" android:pathData="M137,51 Q139,51 147,59 C153,58 153,51 158,52 L164,55 L160,56 C158,59 161,62 158,66 C155,71 148,71 144,66 L140,65 L143,63 Q137,59 137,57 L142,60 Q137,55 137,51Z" />
     <path android:fillColor="@color/widget_paper" android:pathData="M145,66 Q150,66 156,60 Q160,63 157,66 Q152,72 145,66Z M145,62 Q149,59 154,58 Q151,62 145,62Z" />
-    <path android:fillColor="@color/widget_accent" android:fillAlpha="0.10" android:strokeColor="@color/widget_accent" android:strokeWidth="1.2" android:pathData="M242,44h16q8,0 8,8v16q0,8 -8,8h-16q-8,0 -8,-8v-16q0,-8 8,-8Z" />
-    <path android:strokeColor="@color/widget_accent" android:strokeWidth="1.8" android:strokeLineJoin="round" android:pathData="M250,50 L259,55 259,65 250,70 241,65 241,55Z M241,55 L250,60 259,55 M250,60 V70" />
     <!-- The initial pose is used for the editor's still preview as well. -->
     <!-- Flight is above the stations, including at the turnaround. -->
     <group android:name="flight" android:translateX="172" android:translateY="25">

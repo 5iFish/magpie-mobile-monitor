@@ -59,6 +59,70 @@ void main() {
     },
   );
 
+  testWidgets('appearance edits preview and save independently for one card', (
+    tester,
+  ) async {
+    _setViewport(tester, const Size(390, 844));
+    final bridge = _FakeWidgetBridge([
+      _binding(41, template: 'overview'),
+      _binding(42, template: 'routes'),
+    ]);
+    final follows = ValueNotifier(const QuotaFollowPreferences());
+    addTearDown(follows.dispose);
+
+    await tester.pumpWidget(
+      _managementApp(
+        controller: _FakeMonitorController(instances: [homeGateway]),
+        follows: follows,
+        bridge: bridge,
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('编辑桌面卡片 1'));
+    await tester.pumpAndSettle();
+    await tester.scrollUntilVisible(
+      find.textContaining('不是真正毛玻璃'),
+      280,
+      scrollable: _editorScrollable(),
+    );
+    expect(find.textContaining('不是真正毛玻璃'), findsOneWidget);
+    await tester.drag(find.byType(ListView).last, const Offset(0, 500));
+    await tester.pumpAndSettle();
+    await tester.scrollUntilVisible(
+      find.text('浅色'),
+      220,
+      scrollable: _editorScrollable(),
+    );
+
+    await tester.ensureVisible(find.text('浅色'));
+    await tester.pumpAndSettle();
+    final lightChip = find.ancestor(
+      of: find.text('浅色'),
+      matching: find.byType(ChoiceChip),
+    );
+    tester.widget<ChoiceChip>(lightChip).onSelected!(true);
+    await tester.pumpAndSettle();
+    expect(bridge.previewed.last.backgroundColor, '#F5F2FF');
+    await tester.scrollUntilVisible(
+      find.byType(Slider),
+      220,
+      scrollable: _editorScrollable(),
+    );
+    await tester.drag(find.byType(Slider), const Offset(-80, 0));
+    await tester.pumpAndSettle();
+    final selectedOpacity = bridge.previewed.last.backgroundAlpha;
+    expect(selectedOpacity, inInclusiveRange(0.35, 0.99));
+
+    await tester.tap(find.text('保存卡片'));
+    await tester.pumpAndSettle();
+    expect(bridge.saved.single.widgetId, 41);
+    expect(bridge.saved.single.backgroundColor, '#F5F2FF');
+    expect(bridge.saved.single.backgroundAlpha, selectedOpacity);
+    final untouched = bridge.bindings.singleWhere((item) => item.widgetId == 42);
+    expect(untouched.backgroundColor, isNull);
+    expect(untouched.backgroundAlpha, 1);
+  });
+
   testWidgets(
     'quota editor keeps its same-gateway legacy window and saves only that host ID',
     (tester) async {

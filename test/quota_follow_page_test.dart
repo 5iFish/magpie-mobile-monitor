@@ -101,7 +101,7 @@ void main() {
       hideAliases: false,
     );
 
-    expect(find.text('2 家'), findsOneWidget);
+    expect(find.text('2 组'), findsOneWidget);
     // The subscription rows are separate even when they share one supplier.
     expect(find.text('alpha@example.invalid'), findsOneWidget);
     expect(find.text('beta@example.invalid'), findsOneWidget);

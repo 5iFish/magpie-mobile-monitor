@@ -98,8 +98,9 @@ internal class WidgetStore(
         } else {
             defaultTemplateFor(widget)
         }
-        return JSONObject().put("id", selected).put("template", template).put("period", "today").also {
-            if (selected.isEmpty()) it.put("pendingGateway", true)
+        return JSONObject(existing.toString()).put("id", selected).put("template", template)
+            .put("period", existing.str("period") ?: "today").also {
+            if (selected.isEmpty()) it.put("pendingGateway", true) else it.remove("pendingGateway")
             preferences.edit().putString("widget.$widget", it.toString()).apply()
         }
     }
@@ -149,7 +150,12 @@ internal class WidgetStore(
             "id" to config.optString("id"),
             "template" to config.optString("template", defaultTemplateFor(widget)),
             "period" to config.optString("period", "today"),
-        ).apply { config.str("window")?.let { put("window", it) } }
+            "backgroundAlpha" to (config.optDouble("backgroundAlpha", 1.0).takeIf(Double::isFinite)
+                ?.coerceIn(WidgetAppearance.MIN_ALPHA.toDouble(), 1.0) ?: 1.0),
+        ).apply {
+            config.str("window")?.let { put("window", it) }
+            WidgetAppearance.from(config).color?.let { put("backgroundColor", String.format("#%06X", 0xFFFFFF and it)) }
+        }
     }
 
     private fun validatedBinding(arguments: Any?): Pair<Int, JSONObject> {
@@ -165,7 +171,18 @@ internal class WidgetStore(
         val period = args["period"] as? String ?: error("Invalid widget period")
         require(period == "today" || period == "7d") { "Unknown widget period" }
         val window = args["window"]?.let { it as? String ?: error("Invalid quota window") }
+        val color = args["backgroundColor"]?.let {
+            val value = it as? String ?: error("Invalid widget background color")
+            require(Regex("^#[0-9a-fA-F]{6}$").matches(value)) { "Invalid widget background color" }
+            value.uppercase()
+        }
+        val rawAlpha = args["backgroundAlpha"]?.let {
+            (it as? Number)?.toDouble() ?: error("Invalid widget background opacity")
+        } ?: 1.0
+        require(rawAlpha.isFinite()) { "Invalid widget background opacity" }
         val config = JSONObject().put("id", id).put("template", template).put("period", period)
+            .put("backgroundAlpha", rawAlpha.coerceIn(WidgetAppearance.MIN_ALPHA.toDouble(), 1.0))
+        color?.let { config.put("backgroundColor", it) }
         if (!window.isNullOrBlank()) config.put("window", window)
         return widget to config
     }

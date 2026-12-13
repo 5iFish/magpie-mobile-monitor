@@ -334,7 +334,7 @@ class QuotaWindow {
     'text': textOnly,
     'display': display,
     'notReadSince': notReadSince?.toIso8601String(),
-    'pool': _safeQuotaPool(pool),
+    'pool': safeQuotaPool(pool),
     'aside': aside,
   };
 
@@ -357,7 +357,7 @@ class QuotaWindow {
     notReadSince: json['notReadSince'] is String
         ? DateTime.tryParse(json['notReadSince'] as String)
         : null,
-    pool: _safeQuotaPool(json['pool']),
+    pool: safeQuotaPool(json['pool']),
     aside: json['aside'] is bool ? json['aside'] as bool : false,
   );
 }
@@ -466,14 +466,18 @@ bool _failedOnGateway(Map<String, dynamic> json) {
 double? _nullableDouble(Object? value) =>
     value is num ? value.toDouble() : null;
 
-String? _safeQuotaPool(Object? value) {
+String? safeQuotaPool(Object? value) {
   if (value is! String) return null;
   final pool = value.trim();
   if (pool.isEmpty || pool.runes.length > 80) return null;
+  if (pool.toLowerCase() == 'claude/codex') return pool;
   if (!RegExp(r'^[\p{L}\p{M}\p{N} _&().+-]+$', unicode: true).hasMatch(pool)) {
     return null;
   }
-  if (RegExp(r'^(?:[\w-]+\.)+[a-z]{2,}$', caseSensitive: false).hasMatch(pool) ||
+  if (RegExp(
+        r'^(?:[\w-]+\.)+[a-z]{2,}$',
+        caseSensitive: false,
+      ).hasMatch(pool) ||
       RegExp(r'^(?:\d{1,3}\.){3}\d{1,3}$').hasMatch(pool) ||
       RegExp(
         r'(?:sk|ghp|gho|ghu|ghs|github_pat|xox[baprs]|AIza|AKIA|ASIA|bearer|token|secret|password|api[_-]?key)[_-]?[A-Za-z0-9_-]{8,}',
