@@ -18,7 +18,22 @@ import UIKit
       return
     }
     registerSecureStorage(registrar.messenger())
+    registerPlatformInfo(registrar.messenger())
     WidgetBridge.shared.register(registrar.messenger())
+  }
+
+  func registerPlatformInfo(_ messenger: FlutterBinaryMessenger) {
+    let channel = FlutterMethodChannel(
+      name: "magpie.mobile/platform",
+      binaryMessenger: messenger
+    )
+    channel.setMethodCallHandler { call, result in
+      if call.method == "timeZone" {
+        result(TimeZone.current.identifier)
+      } else {
+        result(FlutterMethodNotImplemented)
+      }
+    }
   }
 
   func registerSecureStorage(_ messenger: FlutterBinaryMessenger) {

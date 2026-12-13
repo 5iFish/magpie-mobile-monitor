@@ -14,6 +14,7 @@ import 'package:magpie_monitor/routes/route_monitor_controller.dart';
 import 'package:magpie_monitor/storage/mobile_database.dart';
 import 'package:magpie_monitor/usage/usage_models.dart';
 import 'package:magpie_monitor/usage/usage_repository.dart';
+import 'package:magpie_monitor/usage/usage_trend.dart';
 
 void main() {
   late Database database;
@@ -106,37 +107,105 @@ void main() {
     },
   );
 
-  test('restores the cached seven-day summary when the gateway is offline', () async {
-    final gateway = await instances.add(
-      name: 'Home',
-      address: 'http://localhost:8317',
-      secret: 'local-test-key',
-    );
-    await instances.select(gateway.id);
-    await database.insert('remote_cache', {
-      'instance_id': gateway.id,
-      'data_key': 'summary:7d',
-      'payload': '{"period":"7d","input":780,"output":220,"series":[]}',
-      'observed_at': DateTime.utc(2026, 12, 10).toIso8601String(),
-      'secret_version': gateway.secretVersion,
-    });
-    source.failSummaryReads = true;
+  test(
+    'late range and filter reads cannot replace the selected trend',
+    () async {
+      final gateway = await instances.add(
+        name: 'Home',
+        address: 'http://localhost:8317',
+        secret: 'fixture',
+      );
+      await instances.select(gateway.id);
+      await controller.initialize();
+      await controller.refreshSelected();
+      final today = Completer<UsageTrend>();
+      source.pendingTrend = today;
+      final old = controller.refreshTrend(UsageTrendPeriod.today);
+      await controller.refreshTrend(UsageTrendPeriod.last24Hours);
+      expect(
+        controller.trendFor(UsageTrendPeriod.last24Hours)!.period,
+        'last:24h',
+      );
+      await controller.setTrendFilters({'agent': 'codex'});
+      today.complete(
+        UsageTrend.fromJson({
+          'period': 'today',
+          'calls': 999,
+          'series': [],
+          'by': {},
+        }),
+      );
+      await old;
+      expect(controller.trendFor(UsageTrendPeriod.today), isNull);
+      expect(controller.trendFilters, {'agent': 'codex'});
+      expect(controller.trendFor(UsageTrendPeriod.last24Hours)!.total.calls, 1);
+    },
+  );
 
-    final cachedSummaryRestored = Completer<void>();
-    void observeRestoredSummary() {
-      if (controller.summaryFor(UsagePeriod.sevenDays) != null &&
-          !cachedSummaryRestored.isCompleted) {
-        cachedSummaryRestored.complete();
+  test(
+    'switching gateway during a trend read drops both data and error',
+    () async {
+      final a = await instances.add(
+        name: 'A',
+        address: 'http://localhost:8317',
+        secret: 'a',
+      );
+      final b = await instances.add(
+        name: 'B',
+        address: 'http://localhost:8317',
+        secret: 'b',
+      );
+      await instances.select(a.id);
+      await controller.initialize();
+      await controller.refreshSelected();
+      final pending = Completer<UsageTrend>();
+      source.pendingTrend = pending;
+      final old = controller.refreshTrend(UsageTrendPeriod.thirtyDays);
+      await controller.selectGateway(b.id);
+      await controller.refreshSelected();
+      await controller.refreshTrend(UsageTrendPeriod.thirtyDays);
+      pending.completeError(const UsageSourceException(403, 'old'));
+      await old;
+      expect(controller.trendErrorFor(UsageTrendPeriod.thirtyDays), isNull);
+      expect(controller.trendFor(UsageTrendPeriod.thirtyDays)!.total.calls, 1);
+      expect(controller.selectedInstance!.id, b.id);
+    },
+  );
+
+  test(
+    'restores the cached seven-day summary when the gateway is offline',
+    () async {
+      final gateway = await instances.add(
+        name: 'Home',
+        address: 'http://localhost:8317',
+        secret: 'local-test-key',
+      );
+      await instances.select(gateway.id);
+      await database.insert('remote_cache', {
+        'instance_id': gateway.id,
+        'data_key': 'summary:7d',
+        'payload': '{"period":"7d","input":780,"output":220,"series":[]}',
+        'observed_at': DateTime.utc(2026, 12, 10).toIso8601String(),
+        'secret_version': gateway.secretVersion,
+      });
+      source.failSummaryReads = true;
+
+      final cachedSummaryRestored = Completer<void>();
+      void observeRestoredSummary() {
+        if (controller.summaryFor(UsagePeriod.sevenDays) != null &&
+            !cachedSummaryRestored.isCompleted) {
+          cachedSummaryRestored.complete();
+        }
       }
-    }
 
-    controller.addListener(observeRestoredSummary);
-    await controller.initialize();
-    await cachedSummaryRestored.future;
-    controller.removeListener(observeRestoredSummary);
+      controller.addListener(observeRestoredSummary);
+      await controller.initialize();
+      await cachedSummaryRestored.future;
+      controller.removeListener(observeRestoredSummary);
 
-    expect(controller.summaryFor(UsagePeriod.sevenDays)?.allTokens, 1000);
-  });
+      expect(controller.summaryFor(UsagePeriod.sevenDays)?.allTokens, 1000);
+    },
+  );
 }
 
 class _MemorySecretStore implements MutableSecretStore {
@@ -174,6 +243,7 @@ class _FakeRouteFeed implements RouteFeedSource {
 
 class _FakeUsageSource implements UsageSource {
   bool failSummaryReads = false;
+  Completer<UsageTrend>? pendingTrend;
 
   @override
   Future<UsageSummary> readSummary(
@@ -185,6 +255,25 @@ class _FakeUsageSource implements UsageSource {
       'period': period.query,
       'input': 1,
       'series': [],
+    });
+  }
+
+  @override
+  Future<UsageTrend> readTrend(
+    RemoteInstance instance,
+    UsageTrendPeriod period, {
+    required String timeZone,
+    Map<String, String> filters = const {},
+  }) async {
+    final pending = pendingTrend;
+    pendingTrend = null;
+    if (pending != null) return pending.future;
+    return UsageTrend.fromJson({
+      'period': period.query,
+      'calls': 1,
+      'bucket': 'hour',
+      'series': [],
+      'by': {},
     });
   }
 

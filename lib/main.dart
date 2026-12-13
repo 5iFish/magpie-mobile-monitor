@@ -30,6 +30,9 @@ import 'package:flutter/foundation.dart'
 import 'storage/mobile_database.dart';
 import 'usage/usage_page.dart';
 import 'usage/usage_models.dart';
+import 'usage/usage_time_zone.dart';
+import 'usage/usage_trend.dart';
+import 'usage/usage_trend_preferences.dart';
 import 'usage/quota_follow_preferences.dart';
 import 'usage/usage_repository.dart';
 import 'widgets/widget_snapshot.dart';
@@ -63,6 +66,7 @@ Future<void> widgetBackground() async {
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  final timeZone = await readDeviceTimeZone();
   final database = await MobileDatabase.open();
   final widgetSnapshotsReady = await _prepareWidgetSnapshots(database);
   final secrets = PlatformSecretStore();
@@ -91,6 +95,7 @@ Future<void> main() async {
     usage: usage,
     routes: routes,
     remoteClient: remoteClient,
+    timeZone: timeZone,
   );
   await controller.initialize();
   final preference = await database.query(
@@ -131,9 +136,26 @@ Future<void> main() async {
       : QuotaFollowPreferences.decode(
           quotaFollowRows.single['value']! as String,
         );
+  final chartRows = await database.query(
+    'app_settings',
+    columns: ['value'],
+    where: 'key = ?',
+    whereArgs: [UsageTrendPreferences.storageKey],
+    limit: 1,
+  );
+  final chart = chartRows.isEmpty
+      ? const UsageTrendPreferences()
+      : UsageTrendPreferences.decode(chartRows.single['value']! as String);
   runApp(
     MagpieApp(
       controller: controller,
+      initialUsageChart: chart,
+      onUsageChartSaved: (value) => unawaited(
+        database.insert('app_settings', {
+          'key': UsageTrendPreferences.storageKey,
+          'value': value.encode(),
+        }, conflictAlgorithm: ConflictAlgorithm.replace),
+      ),
       widgetSnapshotsReady: widgetSnapshotsReady,
       initialTheme: theme ?? ThemeMode.system,
       onThemeSaved: (mode) => database.insert('app_settings', {
@@ -176,6 +198,8 @@ class MagpieApp extends StatefulWidget {
     this.onHideProviderAliasesSaved,
     this.initialQuotaFollows = const QuotaFollowPreferences(),
     this.onQuotaFollowsSaved,
+    this.initialUsageChart = const UsageTrendPreferences(),
+    this.onUsageChartSaved,
   });
   final bool widgetSnapshotsReady;
   final ThemeMode initialTheme;
@@ -186,6 +210,8 @@ class MagpieApp extends StatefulWidget {
   final ValueChanged<bool>? onHideProviderAliasesSaved;
   final QuotaFollowPreferences initialQuotaFollows;
   final Future<void> Function(QuotaFollowPreferences)? onQuotaFollowsSaved;
+  final UsageTrendPreferences initialUsageChart;
+  final ValueChanged<UsageTrendPreferences>? onUsageChartSaved;
 
   final MonitorController controller;
 
@@ -223,6 +249,8 @@ class _MagpieAppState extends State<MagpieApp> {
       onHideProviderAliasesChanged: widget.onHideProviderAliasesSaved ?? (_) {},
       quotaFollows: widget.initialQuotaFollows,
       onQuotaFollowsChanged: widget.onQuotaFollowsSaved ?? (_) async {},
+      initialUsageChart: widget.initialUsageChart,
+      onUsageChartSaved: widget.onUsageChartSaved,
     ),
   );
 }
@@ -240,6 +268,8 @@ class MagpieHome extends StatefulWidget {
     required this.onHideProviderAliasesChanged,
     required this.quotaFollows,
     required this.onQuotaFollowsChanged,
+    this.initialUsageChart = const UsageTrendPreferences(),
+    this.onUsageChartSaved,
   });
 
   final MonitorController controller;
@@ -252,6 +282,8 @@ class MagpieHome extends StatefulWidget {
   final ValueChanged<bool> onHideProviderAliasesChanged;
   final QuotaFollowPreferences quotaFollows;
   final Future<void> Function(QuotaFollowPreferences) onQuotaFollowsChanged;
+  final UsageTrendPreferences initialUsageChart;
+  final ValueChanged<UsageTrendPreferences>? onUsageChartSaved;
 
   @override
   State<MagpieHome> createState() => _MagpieHomeState();
@@ -260,6 +292,19 @@ class MagpieHome extends StatefulWidget {
 class _MagpieHomeState extends State<MagpieHome> with WidgetsBindingObserver {
   int _destination = 0;
   UsagePeriod _period = UsagePeriod.today;
+  late UsageTrendPeriod _trendPeriod = widget.initialUsageChart.period;
+  UsageTrendSplit _trendSplit = UsageTrendSplit.model;
+  late UsageTrendMetric _trendMetric = widget.initialUsageChart.metric;
+  late UsageTrendChartStyle _trendChartStyle = widget.initialUsageChart.style;
+
+  void _saveUsageChart() => widget.onUsageChartSaved?.call(
+    UsageTrendPreferences(
+      period: _trendPeriod,
+      metric: _trendMetric,
+      style: _trendChartStyle,
+      refreshSeconds: widget.controller.trendRefreshSeconds,
+    ),
+  );
   List<UsageLedgerRow> get _rows => widget.controller.rows;
   final _bridge = WidgetBridge();
   bool _publishing = false;
@@ -271,6 +316,9 @@ class _MagpieHomeState extends State<MagpieHome> with WidgetsBindingObserver {
 
   void _saveDashboard(DashboardPreferences value) {
     setState(() => _dashboard = value);
+    widget.controller.setTrendVisible(
+      _destination == 0 && value.isVisible(DashboardModule.tokenUsage),
+    );
     widget.onDashboardChanged(value);
   }
 
@@ -375,8 +423,17 @@ class _MagpieHomeState extends State<MagpieHome> with WidgetsBindingObserver {
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    widget.controller.setTrendRefreshSeconds(
+      widget.initialUsageChart.refreshSeconds,
+    );
     widget.controller.addListener(_onControllerChanged);
+    if (_dashboard.isVisible(DashboardModule.tokenUsage)) {
+      unawaited(widget.controller.refreshTrend(_trendPeriod));
+    }
     widget.controller.setForeground(true);
+    widget.controller.setTrendVisible(
+      _dashboard.isVisible(DashboardModule.tokenUsage),
+    );
     unawaited(_bridge.setAppForeground(true));
     widgetChannel.setMethodCallHandler((call) async {
       if (call.method == 'linkAvailable') await _takeWidgetLink();
@@ -390,13 +447,20 @@ class _MagpieHomeState extends State<MagpieHome> with WidgetsBindingObserver {
     final foreground = state == AppLifecycleState.resumed;
     widget.controller.setForeground(foreground);
     if (foreground) {
+      unawaited(
+        readDeviceTimeZone().then((zone) async {
+          if (mounted) await widget.controller.updateTimeZone(zone);
+        }),
+      );
       unawaited(_bridge.setAppForeground(true));
       unawaited(_takeWidgetLink());
       _writeWidgetSnapshot();
     } else if (state == AppLifecycleState.paused) {
-      unawaited(_writeWidgetSnapshot().whenComplete(
-        () => _bridge.setAppForeground(false),
-      ));
+      unawaited(
+        _writeWidgetSnapshot().whenComplete(
+          () => _bridge.setAppForeground(false),
+        ),
+      );
     }
   }
 
@@ -417,6 +481,12 @@ class _MagpieHomeState extends State<MagpieHome> with WidgetsBindingObserver {
 
   void _selectDestination(int index) {
     setState(() => _destination = index);
+    widget.controller.setTrendVisible(
+      index == 0 && _dashboard.isVisible(DashboardModule.tokenUsage),
+    );
+    if (index == 0 && _dashboard.isVisible(DashboardModule.tokenUsage)) {
+      unawaited(widget.controller.refreshTrend(_trendPeriod));
+    }
     if (index == 2) {
       unawaited(widget.controller.refreshSummary(_period));
     }
@@ -616,6 +686,9 @@ class _MagpieHomeState extends State<MagpieHome> with WidgetsBindingObserver {
   @override
   Widget build(BuildContext context) {
     final controller = widget.controller;
+    controller.setTrendVisible(
+      _destination == 0 && _dashboard.isVisible(DashboardModule.tokenUsage),
+    );
     final activeRoutes = controller.routes.state.activeCount;
     final pages = <Widget>[
       MonitorPage(
@@ -623,6 +696,36 @@ class _MagpieHomeState extends State<MagpieHome> with WidgetsBindingObserver {
         instances: controller.instances,
         routeState: controller.routes.state,
         summary: controller.summary,
+        trend: controller.trendFor(_trendPeriod),
+        trendPeriod: _trendPeriod,
+        trendSplit: _trendSplit,
+        trendMetric: _trendMetric,
+        trendChartStyle: _trendChartStyle,
+        isTrendLoading: controller.trendIsLoading(_trendPeriod),
+        trendError: controller.trendErrorFor(_trendPeriod),
+        onTrendPeriodChanged: (period) {
+          setState(() => _trendPeriod = period);
+          unawaited(controller.refreshTrend(period));
+          _saveUsageChart();
+        },
+        onTrendSplitChanged: (split) => setState(() => _trendSplit = split),
+        onTrendMetricChanged: (metric) {
+          setState(() => _trendMetric = metric);
+          _saveUsageChart();
+        },
+        onTrendChartStyleChanged: (style) {
+          setState(() => _trendChartStyle = style);
+          _saveUsageChart();
+        },
+        onTrendRefresh: () => controller.refreshTrend(_trendPeriod),
+        trendFilters: controller.trendFilters,
+        onTrendFiltersChanged: (filters) =>
+            unawaited(controller.setTrendFilters(filters)),
+        trendRefreshSeconds: controller.trendRefreshSeconds,
+        onTrendRefreshSecondsChanged: (seconds) {
+          controller.setTrendRefreshSeconds(seconds);
+          _saveUsageChart();
+        },
         quotas: controller.quotas,
         quotaObservedAt: controller.usage.quotaObservedAt(
           controller.selectedInstance?.id ?? '',
@@ -639,7 +742,6 @@ class _MagpieHomeState extends State<MagpieHome> with WidgetsBindingObserver {
         onSelectGateway: (id) => unawaited(controller.selectGateway(id)),
         onQuotas: _openQuotas,
         onOpenUsage: () => _selectDestination(2),
-        onOpenRoutes: () => _selectDestination(1),
         onManageGateways: () => setState(() => _destination = 3),
       ),
       RouteListPage(

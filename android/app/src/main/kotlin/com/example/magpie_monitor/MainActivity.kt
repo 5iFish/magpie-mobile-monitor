@@ -11,6 +11,7 @@ import android.provider.Settings
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
+import java.util.TimeZone
 
 class MainActivity : FlutterActivity() {
     private var pending: String? = null
@@ -20,6 +21,10 @@ class MainActivity : FlutterActivity() {
         super.configureFlutterEngine(flutterEngine)
         val messenger = flutterEngine.dartExecutor.binaryMessenger
         SecureStorage(this).register(messenger)
+        MethodChannel(messenger, "magpie.mobile/platform").setMethodCallHandler { call, reply ->
+            if (call.method == "timeZone") reply.success(TimeZone.getDefault().id)
+            else reply.notImplemented()
+        }
         pending = widgetLink(intent)
         widgets = WidgetStore(this).register(
             messenger = messenger,

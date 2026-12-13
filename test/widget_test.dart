@@ -15,6 +15,7 @@ import 'package:magpie_monitor/routes/route_monitor_controller.dart';
 import 'package:magpie_monitor/storage/mobile_database.dart';
 import 'package:magpie_monitor/usage/usage_models.dart';
 import 'package:magpie_monitor/usage/usage_repository.dart';
+import 'package:magpie_monitor/usage/usage_trend.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 
 void main() {
@@ -190,6 +191,19 @@ class _FakeUsageSource implements UsageSource {
     RemoteInstance instance,
     UsagePeriod period,
   ) async => UsageSummary.fromJson({'period': period.query, 'series': []});
+
+  @override
+  Future<UsageTrend> readTrend(
+    RemoteInstance instance,
+    UsageTrendPeriod period, {
+    required String timeZone,
+    Map<String, String> filters = const {},
+  }) async => UsageTrend.fromJson({
+    'period': period.query,
+    'bucket': 'hour',
+    'series': [],
+    'by': {},
+  });
 
   @override
   Future<UsageFeedPage> readLedger(
