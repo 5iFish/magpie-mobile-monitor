@@ -7,6 +7,7 @@ import 'package:magpie_monitor/connections/remote_instance.dart';
 import 'package:magpie_monitor/storage/mobile_database.dart';
 import 'package:magpie_monitor/usage/usage_models.dart';
 import 'package:magpie_monitor/usage/usage_repository.dart';
+import 'package:magpie_monitor/usage/usage_trend.dart';
 
 void main() {
   late Database database;
@@ -231,6 +232,93 @@ void main() {
     },
   );
 
+  test(
+    'drops a late trend response after the gateway key version changes',
+    () async {
+      final instance = _instance();
+      final pending = Completer<UsageTrend>();
+      source.slowTrends['home:last:24h:Asia/Shanghai'] = pending;
+
+      final refresh = repository.refreshTrend(
+        instance,
+        UsageTrendPeriod.last24Hours,
+        timeZone: 'Asia/Shanghai',
+      );
+      currentVersions['home'] = 2;
+      pending.complete(_trend('last:24h'));
+
+      expect(await refresh, isNull);
+      expect(source.trendRequests.single, ('last:24h', 'Asia/Shanghai'));
+    },
+  );
+
+  test(
+    'keeps concurrent period responses associated with their requested range',
+    () async {
+      final today = Completer<UsageTrend>();
+      final rolling = Completer<UsageTrend>();
+      source.slowTrends['home:today:Etc/UTC'] = today;
+      source.slowTrends['home:last:24h:Etc/UTC'] = rolling;
+
+      final todayRead = repository.refreshTrend(
+        _instance(),
+        UsageTrendPeriod.today,
+        timeZone: 'Etc/UTC',
+      );
+      final rollingRead = repository.refreshTrend(
+        _instance(),
+        UsageTrendPeriod.last24Hours,
+        timeZone: 'Etc/UTC',
+      );
+      rolling.complete(_trend('last:24h'));
+      today.complete(_trend('today'));
+
+      expect((await todayRead)!.period, 'today');
+      expect((await rollingRead)!.period, 'last:24h');
+    },
+  );
+
+  test('coalesces identical trend reads but not different filters', () async {
+    final pending = Completer<UsageTrend>();
+    source.slowTrends['home:today:Etc/UTC'] = pending;
+    final first = repository.refreshTrend(
+      _instance(),
+      UsageTrendPeriod.today,
+      timeZone: 'Etc/UTC',
+      filters: {'agent': 'a'},
+    );
+    final same = repository.refreshTrend(
+      _instance(),
+      UsageTrendPeriod.today,
+      timeZone: 'Etc/UTC',
+      filters: {'agent': 'a'},
+    );
+    final other = repository.refreshTrend(
+      _instance(),
+      UsageTrendPeriod.today,
+      timeZone: 'Etc/UTC',
+      filters: {'agent': 'b'},
+    );
+    expect(identical(first, same), isTrue);
+    expect(identical(first, other), isFalse);
+    expect(source.trendRequests.length, 2);
+    pending.complete(_trend('today'));
+    await Future.wait([first, same, other]);
+  });
+
+  test('clearing cached readings rejects an in-flight trend', () async {
+    final pending = Completer<UsageTrend>();
+    source.slowTrends['home:today:Etc/UTC'] = pending;
+    final read = repository.refreshTrend(
+      _instance(),
+      UsageTrendPeriod.today,
+      timeZone: 'Etc/UTC',
+    );
+    await repository.clearInstanceData('home');
+    pending.complete(_trend('today'));
+    expect(await read, isNull);
+  });
+
   test('drops a late response from an old key version', () async {
     final instance = _instance();
     final pending = Completer<UsageSummary>();
@@ -268,6 +356,13 @@ RemoteInstance _instance() => const RemoteInstance(
   secretReference: 'home-key',
   secretVersion: 1,
 );
+
+UsageTrend _trend(String period) => UsageTrend.fromJson({
+  'period': period,
+  'bucket': 'hour',
+  'series': [],
+  'by': {},
+});
 
 UsageSummary _summary({
   int input = 0,
@@ -344,10 +439,32 @@ class _FakeUsageSource implements UsageSource {
 
   final Map<String, List<UsageSummary>> summaries = {};
   final Map<String, Completer<UsageSummary>> slowSummaries = {};
+  final Map<String, Completer<UsageTrend>> slowTrends = {};
+  final List<(String, String)> trendRequests = [];
   final Map<String, List<UsageFeedPage>> pages = {};
   final Map<String, UsageSourceException> errors = {};
   final List<String> requestedCursors = [];
   int summaryCalls = 0;
+
+  @override
+  Future<UsageTrend> readTrend(
+    RemoteInstance instance,
+    UsageTrendPeriod period, {
+    required String timeZone,
+    Map<String, String> filters = const {},
+  }) async {
+    trendRequests.add((period.query, timeZone));
+    final pending = slowTrends.remove(
+      '${instance.id}:${period.query}:$timeZone',
+    );
+    if (pending != null) return pending.future;
+    return UsageTrend.fromJson({
+      'period': period.query,
+      'bucket': 'hour',
+      'series': [],
+      'by': {},
+    });
+  }
 
   @override
   Future<List<ProviderQuota>> readQuotas(RemoteInstance instance) async {

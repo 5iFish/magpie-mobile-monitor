@@ -8,9 +8,16 @@ import '../connections/remote_client.dart';
 import '../connections/remote_instance.dart';
 import '../storage/mobile_database.dart';
 import 'usage_models.dart';
+import 'usage_trend.dart';
 
 abstract interface class UsageSource {
   Future<UsageSummary> readSummary(RemoteInstance instance, UsagePeriod period);
+  Future<UsageTrend> readTrend(
+    RemoteInstance instance,
+    UsageTrendPeriod period, {
+    required String timeZone,
+    Map<String, String> filters = const {},
+  });
   Future<UsageFeedPage> readLedger(RemoteInstance instance, String cursor);
   Future<List<ProviderQuota>> readQuotas(RemoteInstance instance);
 }
@@ -39,6 +46,61 @@ class RemoteUsageSource implements UsageSource {
     }
     if (body is! Map<String, dynamic>) throw const FormatException('用量汇总格式无效');
     return UsageSummary.fromJson(body);
+  }
+
+  @override
+  Future<UsageTrend> readTrend(
+    RemoteInstance instance,
+    UsageTrendPeriod period, {
+    required String timeZone,
+    Map<String, String> filters = const {},
+  }) async {
+    final query = <String, String>{
+      for (final entry in filters.entries)
+        if (const {
+              'model',
+              'provider',
+              'agent',
+              'callerKey',
+              'day',
+              'account',
+              'via',
+              'failed',
+              'retried',
+              'q',
+              'purpose',
+              'computer',
+            }.contains(entry.key) &&
+            entry.value.isNotEmpty)
+          entry.key: entry.value,
+      'period': period.query,
+      'offset': '0',
+      'limit': '1',
+      if (timeZone.isNotEmpty) 'tz': timeZone,
+    };
+    final encoded = query.entries
+        .map((entry) => '${entry.key}=${Uri.encodeQueryComponent(entry.value)}')
+        .join('&');
+    final response = await client.get(
+      instance,
+      '/v1/magpie/usage/requests?$encoded',
+    );
+    final body = _jsonBody(response);
+    if (!response.isSuccess) {
+      throw UsageSourceException(
+        response.statusCode,
+        _message(body),
+        retryAfter: int.tryParse(response.headers['retry-after'] ?? ''),
+      );
+    }
+    if (body is! Map<String, dynamic>) {
+      throw const FormatException('用量趋势格式无效');
+    }
+    final trend = UsageTrend.fromJson(body);
+    if (trend.period != period.query) {
+      throw const FormatException('网关返回的用量周期与所选范围不一致');
+    }
+    return trend;
   }
 
   @override
@@ -120,6 +182,7 @@ class UsageRepository extends ChangeNotifier {
   final DateTime Function() _clock;
   final Future<void> Function(Duration) _wait;
   final Map<String, Future<UsageSummary?>> _summaryTasks = {};
+  final Map<String, Future<UsageTrend?>> _trendTasks = {};
   final Set<String> _summaryAgain = {};
   final Map<String, Future<void>> _ledgerTasks = {};
   final Set<String> _ledgerAgain = {};
@@ -215,6 +278,59 @@ class UsageRepository extends ChangeNotifier {
         });
     _summaryTasks[taskKey] = task;
     return task;
+  }
+
+  Future<UsageTrend?> refreshTrend(
+    RemoteInstance instance,
+    UsageTrendPeriod period, {
+    required String timeZone,
+    Map<String, String> filters = const {},
+  }) {
+    final epoch = _epochFor(instance.id);
+    final filterKeys = filters.keys.toList()..sort();
+    final stableFilters = Map<String, String>.unmodifiable({
+      for (final key in filterKeys) key: filters[key]!,
+    });
+    final taskKey = jsonEncode([
+      instance.id,
+      instance.secretVersion,
+      epoch,
+      period.query,
+      timeZone,
+      stableFilters,
+    ]);
+    final existing = _trendTasks[taskKey];
+    if (existing != null) return existing;
+    late Future<UsageTrend?> task;
+    task = _readTrend(instance, period, timeZone, stableFilters, epoch)
+        .whenComplete(() {
+          if (identical(_trendTasks[taskKey], task)) {
+            _trendTasks.remove(taskKey);
+          }
+        });
+    _trendTasks[taskKey] = task;
+    return task;
+  }
+
+  Future<UsageTrend?> _readTrend(
+    RemoteInstance instance,
+    UsageTrendPeriod period,
+    String timeZone,
+    Map<String, String> filters,
+    int epoch,
+  ) async {
+    try {
+      final trend = await _source.readTrend(
+        instance,
+        period,
+        timeZone: timeZone,
+        filters: filters,
+      );
+      return _accepts(instance, epoch) ? trend : null;
+    } catch (_) {
+      if (!_accepts(instance, epoch)) return null;
+      rethrow;
+    }
   }
 
   Future<UsageSummary?> _refreshSummaryLoop(

@@ -8,6 +8,7 @@ import '../connections/remote_instance.dart';
 import '../routes/route_monitor_controller.dart';
 import '../usage/usage_models.dart';
 import '../usage/usage_repository.dart';
+import '../usage/usage_trend.dart';
 
 class MonitorController extends ChangeNotifier {
   MonitorController({
@@ -15,6 +16,7 @@ class MonitorController extends ChangeNotifier {
     required this._usage,
     required this._routes,
     required this._remoteClient,
+    this.timeZone = '',
   }) : _instancesRepository = instances {
     _routes.onRequestFinished = (instance, routeId) {
       unawaited(_settleRequest(instance, routeId));
@@ -27,12 +29,72 @@ class MonitorController extends ChangeNotifier {
   final UsageRepository _usage;
   final RouteMonitorController _routes;
   final RemoteClient _remoteClient;
+  String timeZone;
   List<RemoteInstance> _instances = const [];
   RemoteInstance? _selectedInstance;
   final _summaries = <UsagePeriod, UsageSummary>{};
+  final _trends = <UsageTrendPeriod, UsageTrend>{};
+  final _trendErrors = <UsageTrendPeriod, Object>{};
+  final _trendLoading = <UsageTrendPeriod>{};
+  final _trendObservedAt = <UsageTrendPeriod, DateTime>{};
+  UsageTrendPeriod _homeTrendPeriod = UsageTrendPeriod.today;
+  Map<String, String> _trendFilters = const {};
+  Map<String, String> get trendFilters => _trendFilters;
+  int _trendEpoch = 0;
+  Timer? _trendTimer;
+  bool _trendVisible = false;
+  int _trendRefreshSeconds = 5;
+  int get trendRefreshSeconds => _trendRefreshSeconds;
+
+  void setTrendVisible(bool visible) {
+    if (_trendVisible == visible) return;
+    _trendVisible = visible;
+    _scheduleTrend();
+  }
+
+  void setTrendRefreshSeconds(int seconds) {
+    if (!const [0, 5, 10, 30, 60, 300, 900, 1800].contains(seconds)) return;
+    _trendRefreshSeconds = seconds;
+    _scheduleTrend();
+    _notify();
+  }
+
+  void _scheduleTrend() {
+    _trendTimer?.cancel();
+    if (!_foreground || !_trendVisible || _trendRefreshSeconds == 0) return;
+    _trendTimer = Timer.periodic(Duration(seconds: _trendRefreshSeconds), (_) {
+      if (!_trendLoading.contains(_homeTrendPeriod)) {
+        unawaited(refreshTrend(_homeTrendPeriod));
+      }
+    });
+  }
+
+  Future<void> updateTimeZone(String value) async {
+    if (value == timeZone || _disposed) return;
+    timeZone = value;
+    _trendEpoch++;
+    _trends.clear();
+    _trendLoading.clear();
+    _trendErrors.clear();
+    await refreshTrend(_homeTrendPeriod);
+  }
+
+  Future<void> setTrendFilters(Map<String, String> filters) {
+    _trendEpoch++;
+    _trendFilters = Map.unmodifiable(filters);
+    _trends.clear();
+    _trendLoading.clear();
+    _trendErrors.clear();
+    return refreshTrend(_homeTrendPeriod);
+  }
+
   List<UsageLedgerRow> _rows = const [];
   List<UsageLedgerRow> get rows => _rows;
   UsageSummary? summaryFor(UsagePeriod period) => _summaries[period];
+  UsageTrend? trendFor(UsageTrendPeriod period) => _trends[period];
+  Object? trendErrorFor(UsageTrendPeriod period) => _trendErrors[period];
+  bool trendIsLoading(UsageTrendPeriod period) =>
+      _trendLoading.contains(period);
   Timer? _calibration;
   bool _foreground = true;
   final _settling = <String>{};
@@ -71,6 +133,7 @@ class MonitorController extends ChangeNotifier {
       _routes.lastSuccessfulReadAt,
       _usage.observedAtFor(_selectedInstance?.id ?? '', 'summary:today'),
       _usage.quotaObservedAt(_selectedInstance?.id ?? ''),
+      _trendObservedAt[_homeTrendPeriod],
     ].whereType<DateTime>().toList();
     if (values.isEmpty) return null;
     return values.reduce((left, right) => left.isAfter(right) ? left : right);
@@ -191,6 +254,44 @@ class MonitorController extends ChangeNotifier {
     }
   }
 
+  Future<void> refreshTrend(UsageTrendPeriod period) async {
+    if (period != _homeTrendPeriod && _trendFilters.containsKey('day')) {
+      _trendEpoch++;
+      _trendFilters = Map.unmodifiable({..._trendFilters}..remove('day'));
+      _trends.clear();
+      _trendLoading.clear();
+      _trendErrors.clear();
+    }
+    _homeTrendPeriod = period;
+    final epoch = _trendEpoch;
+    final selected = _selectedInstance;
+    if (selected == null) return;
+    _trendLoading.add(period);
+    _trendErrors.remove(period);
+    _notify();
+    try {
+      final trend = await _usage.refreshTrend(
+        selected,
+        period,
+        timeZone: timeZone,
+        filters: _trendFilters,
+      );
+      if (trend != null && _isSelected(selected) && epoch == _trendEpoch) {
+        _trends[period] = trend;
+        _trendObservedAt[period] = DateTime.now();
+      }
+    } catch (error) {
+      if (_isSelected(selected) && epoch == _trendEpoch) {
+        _trendErrors[period] = error;
+      }
+    } finally {
+      if (_isSelected(selected) && epoch == _trendEpoch) {
+        _trendLoading.remove(period);
+        _notify();
+      }
+    }
+  }
+
   Future<void> refreshQuotas() async {
     final selected = _selectedInstance;
     if (selected == null) return;
@@ -210,11 +311,13 @@ class MonitorController extends ChangeNotifier {
 
   void setForeground(bool foreground) {
     _foreground = foreground;
+    _scheduleTrend();
     _calibration?.cancel();
     if (foreground) {
       _calibration = Timer.periodic(
         const Duration(minutes: 1),
-        (_) => unawaited(refreshSelected()),
+        (_) =>
+            unawaited(_refreshSelected(_selectedInstance, refreshTrend: false)),
       );
     }
     _routes.setForeground(foreground);
@@ -224,6 +327,7 @@ class MonitorController extends ChangeNotifier {
   Future<void> _refreshSelected(
     RemoteInstance? instance, {
     bool refreshLedger = true,
+    bool refreshTrend = true,
   }) async {
     if (instance == null || !_isSelected(instance)) return;
     _loading = true;
@@ -259,6 +363,7 @@ class MonitorController extends ChangeNotifier {
     final reads = <Future<void>>[
       refreshSummary(UsagePeriod.today),
       refreshSummary(UsagePeriod.sevenDays),
+      if (_trendVisible && refreshTrend) this.refreshTrend(_homeTrendPeriod),
       refreshQuotas(),
     ];
     if (refreshLedger) reads.add(_syncLedger(instance));
@@ -275,6 +380,7 @@ class MonitorController extends ChangeNotifier {
     _notify();
     try {
       await Future.wait([
+        if (_trendVisible) refreshTrend(_homeTrendPeriod),
         refreshSummary(UsagePeriod.sevenDays),
         _syncLedger(instance),
         refreshSummary(UsagePeriod.today).catchError((Object _) {}),
@@ -349,7 +455,13 @@ class MonitorController extends ChangeNotifier {
       }
     }
     _selectedInstance = instance;
+    _trendEpoch++;
+    _trendFilters = const {};
     _summaries.clear();
+    _trends.clear();
+    _trendErrors.clear();
+    _trendLoading.clear();
+    _trendObservedAt.clear();
     _settling.clear();
     _rows = const [];
     _quotas = const [];
@@ -361,7 +473,12 @@ class MonitorController extends ChangeNotifier {
   Future<void> clearLocalReadings() async {
     final id = _selectedInstance?.id;
     if (id == null) return;
+    _trendEpoch++;
     _summaries.clear();
+    _trends.clear();
+    _trendErrors.clear();
+    _trendLoading.clear();
+    _trendObservedAt.clear();
     _rows = const [];
     _quotas = const [];
     await _usage.clearInstanceData(id);
@@ -393,6 +510,7 @@ class MonitorController extends ChangeNotifier {
   @override
   void dispose() {
     _disposed = true;
+    _trendTimer?.cancel();
     _calibration?.cancel();
     _routes.removeListener(_notify);
     _usage.removeListener(_notify);

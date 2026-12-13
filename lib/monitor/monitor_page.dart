@@ -10,9 +10,11 @@ import '../routes/agent_visuals.dart';
 import '../routes/route_attempt_path.dart';
 
 import '../routes/route_monitor_state.dart';
+import '../usage/quota_follow_preferences.dart';
 import '../usage/token_format.dart';
 import '../usage/usage_models.dart';
-import '../usage/quota_follow_preferences.dart';
+import '../usage/usage_trend.dart';
+import '../usage/usage_trend_card.dart';
 
 class MonitorPage extends StatelessWidget {
   const MonitorPage({
@@ -33,7 +35,22 @@ class MonitorPage extends StatelessWidget {
     this.onManageGateways,
     this.onQuotas,
     this.onOpenUsage,
-    this.onOpenRoutes,
+    this.trend,
+    this.trendPeriod = UsageTrendPeriod.today,
+    this.trendSplit = UsageTrendSplit.model,
+    this.trendMetric = UsageTrendMetric.tokens,
+    this.trendChartStyle = UsageTrendChartStyle.bars,
+    this.isTrendLoading = false,
+    this.trendError,
+    this.onTrendPeriodChanged,
+    this.onTrendSplitChanged,
+    this.onTrendMetricChanged,
+    this.onTrendChartStyleChanged,
+    this.onTrendRefresh,
+    this.trendFilters = const {},
+    this.onTrendFiltersChanged,
+    this.trendRefreshSeconds = 5,
+    this.onTrendRefreshSecondsChanged,
     this.showAddAction = false,
     this.dashboard = DashboardPreferences.defaults,
     this.follows = const QuotaFollowPreferences(),
@@ -56,7 +73,22 @@ class MonitorPage extends StatelessWidget {
   final VoidCallback? onManageGateways;
   final VoidCallback? onQuotas;
   final VoidCallback? onOpenUsage;
-  final VoidCallback? onOpenRoutes;
+  final UsageTrend? trend;
+  final UsageTrendPeriod trendPeriod;
+  final UsageTrendSplit trendSplit;
+  final UsageTrendMetric trendMetric;
+  final UsageTrendChartStyle trendChartStyle;
+  final bool isTrendLoading;
+  final Object? trendError;
+  final ValueChanged<UsageTrendPeriod>? onTrendPeriodChanged;
+  final ValueChanged<UsageTrendSplit>? onTrendSplitChanged;
+  final ValueChanged<UsageTrendMetric>? onTrendMetricChanged;
+  final ValueChanged<UsageTrendChartStyle>? onTrendChartStyleChanged;
+  final Future<void> Function()? onTrendRefresh;
+  final Map<String, String> trendFilters;
+  final ValueChanged<Map<String, String>>? onTrendFiltersChanged;
+  final int trendRefreshSeconds;
+  final ValueChanged<int>? onTrendRefreshSecondsChanged;
   final bool showAddAction;
   final DashboardPreferences dashboard;
   final QuotaFollowPreferences follows;
@@ -84,14 +116,31 @@ class MonitorPage extends StatelessWidget {
           active: active,
           recent: routeState.recentRoutes,
           onSelected: onRouteSelected,
-          onOpenRoutes: onOpenRoutes,
         ),
       ],
       DashboardModule.tokenUsage: [
-        _TokenReading(
-          summary: summary,
-          isSynchronizing: isSynchronizing,
-          onTap: onOpenUsage,
+        UsageTrendCard(
+          key: ValueKey(
+            'usage-trend:${instance!.id}:${instance!.secretVersion}',
+          ),
+          trend: trend,
+          period: trendPeriod,
+          split: trendSplit,
+          metric: trendMetric,
+          chartStyle: trendChartStyle,
+          isLoading: isTrendLoading,
+          error: trendError,
+          summaryFallback: summary,
+          onOpenUsage: onOpenUsage,
+          onPeriodChanged: onTrendPeriodChanged ?? (_) {},
+          onSplitChanged: onTrendSplitChanged ?? (_) {},
+          onMetricChanged: onTrendMetricChanged ?? (_) {},
+          onChartStyleChanged: onTrendChartStyleChanged ?? (_) {},
+          onRefresh: onTrendRefresh ?? onRefresh,
+          filters: trendFilters,
+          onFiltersChanged: onTrendFiltersChanged,
+          refreshSeconds: trendRefreshSeconds,
+          onRefreshSecondsChanged: onTrendRefreshSecondsChanged,
         ),
       ],
       DashboardModule.quotas: [
@@ -280,7 +329,10 @@ class _MonitorMasthead extends StatelessWidget {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Text(AppCopy.productName, style: theme.textTheme.titleLarge),
+                    Text(
+                      AppCopy.productName,
+                      style: theme.textTheme.titleLarge,
+                    ),
                     const SizedBox(height: 8),
                     Wrap(
                       spacing: 7,
@@ -385,11 +437,7 @@ class _IdleLine extends StatelessWidget {
       ),
       child: Row(
         children: [
-          Icon(
-            Icons.horizontal_rule_rounded,
-            color: palette.quiet,
-            size: 20,
-          ),
+          Icon(Icons.horizontal_rule_rounded, color: palette.quiet, size: 20),
           const SizedBox(width: 12),
           Column(
             crossAxisAlignment: CrossAxisAlignment.start,
@@ -411,11 +459,9 @@ class _RouteCards extends StatefulWidget {
     required this.active,
     required this.recent,
     required this.onSelected,
-    this.onOpenRoutes,
   });
   final List<ObservedRoute> active, recent;
   final ValueChanged<String> onSelected;
-  final VoidCallback? onOpenRoutes;
 
   @override
   State<_RouteCards> createState() => _RouteCardsState();
@@ -444,9 +490,6 @@ class _RouteCardsState extends State<_RouteCards> {
       ...widget.active,
       ...widget.recent.where((r) => _returning.contains(r.current.id)),
     ];
-    final recent = widget.recent
-        .where((r) => !_returning.contains(r.current.id))
-        .take(4);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -460,43 +503,6 @@ class _RouteCardsState extends State<_RouteCards> {
             onFinished: () =>
                 setState(() => _returning.remove(route.current.id)),
           ),
-        if (recent.isNotEmpty) ...[
-          const SizedBox(height: 24),
-          _SectionHeading(
-            title: '最近请求',
-            trailing: widget.onOpenRoutes == null
-                ? null
-                : TextButton(
-                    onPressed: widget.onOpenRoutes,
-                    style: TextButton.styleFrom(
-                      visualDensity: VisualDensity.compact,
-                    ),
-                    child: const Text('全部路由'),
-                  ),
-          ),
-          const SizedBox(height: 8),
-          Material(
-            color: Theme.of(context).colorScheme.surface,
-            borderRadius: BorderRadius.circular(16),
-            clipBehavior: Clip.antiAlias,
-            child: Column(
-              children: [
-                for (final (index, route) in recent.indexed) ...[
-                  if (index > 0)
-                    Divider(
-                      height: 1,
-                      indent: 48,
-                      color: Theme.of(context).dividerColor,
-                    ),
-                  _RecentRouteRow(
-                    route: route,
-                    onTap: () => widget.onSelected(route.current.id),
-                  ),
-                ],
-              ],
-            ),
-          ),
-        ],
       ],
     );
   }
@@ -546,165 +552,6 @@ class _RouteCard extends StatelessWidget {
       ),
     ),
   );
-}
-
-class _TokenReading extends StatelessWidget {
-  const _TokenReading({
-    required this.summary,
-    required this.isSynchronizing,
-    this.onTap,
-  });
-  final UsageSummary? summary;
-  final bool isSynchronizing;
-  final VoidCallback? onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final palette = MagpieColors.of(context);
-    final s = summary;
-    final cacheBase = s == null ? 0 : s.input + s.cacheRead;
-    final cacheHitRate =
-        s != null && cacheBase > 0 ? (s.cacheRead * 100 / cacheBase).round() : null;
-    return Material(
-      color: theme.colorScheme.surface,
-      borderRadius: BorderRadius.circular(18),
-      child: InkWell(
-        onTap: onTap,
-        borderRadius: BorderRadius.circular(18),
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(16, 15, 16, 16),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Row(
-                children: [
-                  const Expanded(
-                    child: _SectionHeading(title: AppCopy.todayTokens),
-                  ),
-                  if (isSynchronizing)
-                    Text(
-                      AppCopy.syncPending,
-                      style: theme.textTheme.bodySmall?.copyWith(
-                        color: palette.amber,
-                      ),
-                    )
-                  else if (onTap != null)
-                    Icon(
-                      Icons.chevron_right_rounded,
-                      size: 19,
-                      color: palette.quiet,
-                    ),
-                ],
-              ),
-              const SizedBox(height: 8),
-              Row(
-                crossAxisAlignment: CrossAxisAlignment.baseline,
-                textBaseline: TextBaseline.alphabetic,
-                children: [
-                  Text(
-                    s == null ? '—' : formatTokens(s.allTokens),
-                    style: theme.textTheme.headlineMedium?.copyWith(
-                      color: palette.ink,
-                      fontFeatures: const [FontFeature.tabularFigures()],
-                    ),
-                    semanticsLabel: s == null
-                        ? '今日 Token 暂无读数'
-                        : '今日累计 ${s.allTokens} Token',
-                  ),
-                  if (s != null && s.calls > 0) ...[
-                    const SizedBox(width: 10),
-                    Text(
-                      '${s.calls} 次请求',
-                      style: theme.textTheme.bodySmall?.copyWith(
-                        color: palette.secondary,
-                      ),
-                    ),
-                  ],
-                ],
-              ),
-              const SizedBox(height: 12),
-              if (s == null)
-                Text('连接后显示已结算用量', style: theme.textTheme.bodySmall)
-              else
-                Wrap(
-                  spacing: 16,
-                  runSpacing: 8,
-                  children: [
-                    _TokenPart(label: '输入', value: s.input),
-                    _TokenPart(label: '输出', value: s.output),
-                    _TokenPart(
-                      label: AppCopy.cacheTokens,
-                      value: s.cacheTokens,
-                    ),
-                    if (cacheHitRate != null)
-                      _TokenRatioPart(label: '缓存命中', percent: cacheHitRate),
-                  ],
-                ),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-class _TokenPart extends StatelessWidget {
-  const _TokenPart({required this.label, required this.value});
-  final String label;
-  final int value;
-
-  @override
-  Widget build(BuildContext context) {
-    final palette = MagpieColors.of(context);
-    return Text.rich(
-      TextSpan(
-        children: [
-          TextSpan(
-            text: '$label  ',
-            style: Theme.of(context).textTheme.bodySmall,
-          ),
-          TextSpan(
-            text: formatTokens(value),
-            style: Theme.of(context).textTheme.bodySmall?.copyWith(
-              color: palette.ink,
-              fontFeatures: const [FontFeature.tabularFigures()],
-              fontWeight: FontWeight.w500,
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-class _TokenRatioPart extends StatelessWidget {
-  const _TokenRatioPart({required this.label, required this.percent});
-  final String label;
-  final int percent;
-
-  @override
-  Widget build(BuildContext context) {
-    final palette = MagpieColors.of(context);
-    return Text.rich(
-      TextSpan(
-        children: [
-          TextSpan(
-            text: '$label  ',
-            style: Theme.of(context).textTheme.bodySmall,
-          ),
-          TextSpan(
-            text: '$percent%',
-            style: Theme.of(context).textTheme.bodySmall?.copyWith(
-              color: palette.green,
-              fontFeatures: const [FontFeature.tabularFigures()],
-              fontWeight: FontWeight.w600,
-            ),
-          ),
-        ],
-      ),
-    );
-  }
 }
 
 class QuotaReadings extends StatelessWidget {
@@ -836,11 +683,15 @@ class QuotaReadings extends StatelessWidget {
               onTap: onRowTap,
               borderRadius: BorderRadius.circular(18),
               child: Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 16,
+                  vertical: 4,
+                ),
                 child: Column(
                   children: [
                     for (var index = 0; index < summaries.length; index++) ...[
-                      if (index > 0) Divider(height: 1, color: theme.dividerColor),
+                      if (index > 0)
+                        Divider(height: 1, color: theme.dividerColor),
                       _QuotaSupplierSummaryRow(
                         provider: summaries[index].provider,
                         title: summaries[index].title,
@@ -1241,7 +1092,10 @@ class _QuotaSupplierCard extends StatelessWidget {
               ],
               Expanded(
                 child: _QuotaGroupHeading(
-                  _quotaSupplierName(supplier.quotas.first, hideProviderAliases),
+                  _quotaSupplierName(
+                    supplier.quotas.first,
+                    hideProviderAliases,
+                  ),
                 ),
               ),
             ],
@@ -1606,85 +1460,6 @@ class _QuotaSummaryBar extends StatelessWidget {
           style: theme.textTheme.bodySmall?.copyWith(fontSize: 11),
         ),
       ],
-    );
-  }
-}
-
-class _RecentRouteRow extends StatelessWidget {
-  const _RecentRouteRow({required this.route, required this.onTap});
-  final ObservedRoute route;
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final palette = MagpieColors.of(context);
-    final color = route.interrupted
-        ? palette.quiet
-        : route.failed
-        ? palette.red
-        : palette.green;
-    final result = route.interrupted
-        ? AppCopy.requestInterrupted
-        : route.failed
-        ? '失败'
-        : '完成';
-    final time = route.current.time;
-    return InkWell(
-      onTap: onTap,
-      borderRadius: BorderRadius.circular(14),
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
-        child: Row(
-          children: [
-            AgentBadgeIcon(agent: route.current.agent, size: 22),
-            const SizedBox(width: 11),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    route.current.agent,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: theme.textTheme.bodyMedium?.copyWith(
-                      fontWeight: FontWeight.w500,
-                    ),
-                  ),
-                  Text(
-                    route.current.model ?? route.current.provider ?? '未提供模型信息',
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: theme.textTheme.bodySmall,
-                  ),
-                ],
-              ),
-            ),
-            const SizedBox(width: 8),
-            Column(
-              crossAxisAlignment: CrossAxisAlignment.end,
-              children: [
-                Text(
-                  result,
-                  style: theme.textTheme.bodySmall?.copyWith(
-                    color: color,
-                    fontWeight: FontWeight.w500,
-                  ),
-                ),
-                if (time != null)
-                  Text(
-                    formatShortTimestamp(time),
-                    style: theme.textTheme.bodySmall?.copyWith(
-                      fontSize: 11,
-                      color: palette.quiet,
-                      fontFeatures: const [FontFeature.tabularFigures()],
-                    ),
-                  ),
-              ],
-            ),
-          ],
-        ),
-      ),
     );
   }
 }
