@@ -64,7 +64,9 @@ List<UsagePlotSeries> usagePlotSeries(
         colors[slots[group.id]!],
         [
           for (final point in trend.series)
-            point.partValue(split, group.id, metric),
+            trend.hasStarted(point)
+                ? point.partValue(split, group.id, metric)
+                : null,
         ],
       ),
   ];
@@ -74,7 +76,8 @@ List<UsagePlotSeries> usagePlotSeries(
       (g) => retained.contains(g.id) && !named.any((n) => n.id == g.id),
     )) {
       final values = [
-        for (final p in trend.series) p.partValue(split, group.id, metric),
+        for (final p in trend.series)
+          trend.hasStarted(p) ? p.partValue(split, group.id, metric) : null,
       ];
       if (values.any((v) => v != null && v > 0)) {
         series.add(
@@ -84,22 +87,38 @@ List<UsagePlotSeries> usagePlotSeries(
     }
     series.add(
       UsagePlotSeries('::overall', '整体', '全', other, [
-        for (final point in trend.series) point.valueFor(metric),
+        for (final point in trend.series)
+          trend.hasStarted(point) ? point.valueFor(metric) : null,
       ]),
     );
   } else {
     final remainder = <double?>[];
     for (var i = 0; i < trend.series.length; i++) {
-      final total = trend.series[i].valueFor(metric);
+      final total = trend.hasStarted(trend.series[i])
+          ? trend.series[i].valueFor(metric)
+          : null;
       final values = series.map((s) => s.values[i]);
-      remainder.add(
-        total == null || values.any((v) => v == null)
-            ? null
-            : math.max(
-                0.0,
-                total - values.fold<double>(0, (sum, v) => sum + v!),
-              ),
+      if (total == null || values.any((v) => v == null)) {
+        remainder.add(null);
+        continue;
+      }
+      final rest = math.max(
+        0.0,
+        total - values.fold<double>(0, (sum, v) => sum + v!),
       );
+      // 费用的合计与分项可能以不同顺序求和。只处理相对舍入误差，
+      // 若网关明确列出其余系列，仍保留这些真实小额。
+      if (metric == UsageTrendMetric.cost && rest <= total.abs() * 1e-15) {
+        final parts = trend.series[i].by[split.query];
+        final tail = parts?.entries.where(
+          (e) => !named.any((g) => g.id == e.key),
+        );
+        remainder.add(
+          tail?.fold<double>(0, (sum, e) => sum + e.value.cost) ?? 0,
+        );
+      } else {
+        remainder.add(rest);
+      }
     }
     if (remainder.any((n) => n != null && n > 0)) {
       series.add(UsagePlotSeries('::other', '其他', '余', other, remainder));
@@ -124,7 +143,7 @@ class UsageTrendPlot extends StatelessWidget {
   final UsageTrendMetric metric;
   final UsageTrendChartStyle style;
   final int? selected;
-  final ValueChanged<int> onSelect;
+  final ValueChanged<int?> onSelect;
   final bool texture;
 
   @override
@@ -132,45 +151,39 @@ class UsageTrendPlot extends StatelessWidget {
     final palette = MagpieColors.of(context);
     final theme = Theme.of(context);
     final points = trend.series;
-    if (points.isEmpty) return const SizedBox.shrink();
-    final index = selected ?? 0;
+    final count = trend.startedCount;
+    if (count == 0) return const SizedBox.shrink();
+    final index = selected ?? -1;
     String description(int index) =>
         '${trend.pointLabel(points[index])}，${series.map((s) => '${s.label} ${formatUsageMetric(metric, s.values[index])}').join('，')}';
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Text(
-          '${metric.label}${metric == UsageTrendMetric.cost ? '（USD）' : ''} · '
-          '${metric.isMean
-              ? '各系列独立读数，不堆叠'
-              : style == UsageTrendChartStyle.bars
-              ? '按时间堆叠'
-              : '各系列独立曲线'}',
-          style: theme.textTheme.bodySmall,
-        ),
-        Text('轻触或横向拖动查看；也可打开时间桶明细', style: theme.textTheme.bodySmall),
-        const SizedBox(height: 8),
         LayoutBuilder(
           builder: (context, constraints) {
             final geometry = UsagePlotGeometry(trend, constraints.maxWidth);
-            void select(double x) => onSelect(geometry.nearest(x));
+            void select(double x) {
+              final next = geometry.nearest(x);
+              if (next != selected) onSelect(next);
+            }
+
             return Semantics(
               label: trend.zoneLabel.isNotEmpty
                   ? '${metric.label}时间图，${trend.zoneLabel}'
                   : trend.rangeLabel.isNotEmpty
                   ? '${metric.label}时间图，${trend.rangeLabel}'
                   : '${metric.label}时间图',
-              value: description(index),
-              increasedValue: description(
-                math.min(index + 1, points.length - 1),
-              ),
+              value: selected == null ? '当前周期' : description(index),
+              increasedValue: description(math.min(index + 1, count - 1)),
               decreasedValue: description(math.max(index - 1, 0)),
-              onIncrease: () =>
-                  onSelect(math.min(index + 1, points.length - 1)),
-              onDecrease: () => onSelect(math.max(index - 1, 0)),
+              onIncrease: () => onSelect(math.min(index + 1, count - 1)),
+              onDecrease: index <= 0 ? null : () => onSelect(index - 1),
               child: GestureDetector(
                 behavior: HitTestBehavior.opaque,
-                onTapDown: (d) => select(d.localPosition.dx),
+                onTapUp: (d) {
+                  final next = geometry.nearest(d.localPosition.dx);
+                  onSelect(selected == next ? null : next);
+                },
                 onHorizontalDragStart: (d) => select(d.localPosition.dx),
                 onHorizontalDragUpdate: (d) => select(d.localPosition.dx),
                 child: SizedBox(
@@ -203,7 +216,9 @@ class UsageTrendPlot extends StatelessWidget {
 /// 横轴使用真实时间间距。缺失桶不插造，也不会把跨日空缺压成相邻一小时。
 class UsagePlotGeometry {
   UsagePlotGeometry(this.trend, double width)
-    : plotWidth = math.max(1.0, width - left - right).toDouble();
+    : count = trend.startedCount,
+      plotWidth = math.max(1.0, width - left - right).toDouble();
+  final int count;
   final UsageTrend trend;
   final double plotWidth;
   static const left = 52.0;
@@ -213,9 +228,9 @@ class UsagePlotGeometry {
       : trend.bucket == 'week'
       ? 604800000
       : 86400000;
-  double get span => trend.series.length < 2
+  double get span => count < 2
       ? step
-      : trend.series.last.time!
+      : trend.series[count - 1].time!
                 .difference(trend.series.first.time!)
                 .inMilliseconds +
             step;
@@ -230,7 +245,7 @@ class UsagePlotGeometry {
   double get slot => plotWidth * step / span;
   int nearest(double xPosition) {
     var best = 0;
-    for (var i = 1; i < trend.series.length; i++) {
+    for (var i = 1; i < count; i++) {
       if ((x(i) - xPosition).abs() < (x(best) - xPosition).abs()) best = i;
     }
     return best;
@@ -273,7 +288,7 @@ class _TrendPainter extends CustomPainter {
     const top = 14.0, bottom = 34.0;
     final height = size.height - top - bottom;
     var maximum = 0.0;
-    for (var i = 0; i < trend.series.length; i++) {
+    for (var i = 0; i < geo.count; i++) {
       if (style == UsageTrendChartStyle.bars && !metric.isMean) {
         maximum = math.max(
           maximum,
@@ -307,7 +322,7 @@ class _TrendPainter extends CustomPainter {
     }
     // 依据实际文字宽度去碰撞，而不是强行放最后一个标签。
     var labelRight = -1.0;
-    for (var i = 0; i < trend.series.length; i++) {
+    for (var i = 0; i < geo.count; i++) {
       final label = trend.tick(trend.series[i]);
       final text = _layout(label, secondary, maxWidth: geo.plotWidth);
       final x = (geo.x(i) - text.width / 2).clamp(
@@ -328,7 +343,7 @@ class _TrendPainter extends CustomPainter {
     canvas.clipRect(bounds.inflate(1));
     if (style == UsageTrendChartStyle.bars) {
       final width = math.min(24.0, geo.slot * .68);
-      for (var i = 0; i < trend.series.length; i++) {
+      for (var i = 0; i < geo.count; i++) {
         var stack = 0.0;
         for (final s
             in metric.isMean
@@ -412,7 +427,7 @@ class _TrendPainter extends CustomPainter {
           run = [];
         }
 
-        for (var i = 0; i < s.values.length; i++) {
+        for (var i = 0; i < geo.count; i++) {
           final value = s.values[i];
           if (i > 0 && !geo.follows(i)) finish();
           if (value == null || metric.isMean && value <= 0) {
@@ -424,7 +439,7 @@ class _TrendPainter extends CustomPainter {
         finish();
       }
     }
-    if (selected != null && selected! < trend.series.length) {
+    if (selected != null && selected! < geo.count) {
       final x = geo.x(selected!);
       if (style == UsageTrendChartStyle.line) {
         canvas.drawLine(
@@ -442,30 +457,6 @@ class _TrendPainter extends CustomPainter {
       }
     }
     canvas.restore();
-    // 三个直接编号与图例编号一致；端点靠得过近时退回命名图例。
-    final occupied = <double>[];
-    for (final s in series.where(
-      (s) => s.mark == '1' || s.mark == '2' || s.mark == '3',
-    )) {
-      var index = s.values.lastIndexWhere((v) => v != null && v > 0);
-      if (index < 0) continue;
-      var value = s.values[index]!;
-      if (style == UsageTrendChartStyle.bars && !metric.isMean) {
-        for (final before in series.takeWhile((e) => e.id != s.id)) {
-          value += before.values[index] ?? 0;
-        }
-      }
-      final yy = y(value).clamp(top, size.height - bottom - 14);
-      if (occupied.any((v) => (v - yy).abs() < 16)) continue;
-      occupied.add(yy);
-      _text(
-        canvas,
-        s.mark,
-        Offset(geo.x(index) + 5, yy - 14),
-        ink,
-        maxWidth: 18,
-      );
-    }
   }
 
   void _symbol(
@@ -630,22 +621,44 @@ String _axisLabel(UsageTrendMetric metric, double value) {
   return formatGroupedInt(value.round());
 }
 
-String formatUsageMetric(UsageTrendMetric metric, double? value) {
-  if (value == null) return '未提供';
-  return switch (metric) {
-    UsageTrendMetric.tokens => '${formatGroupedInt(value.round())} Token',
-    UsageTrendMetric.calls => '${formatGroupedInt(value.round())} 次',
-    UsageTrendMetric.cost => '\$${value.toStringAsFixed(4)}',
-    UsageTrendMetric.speed => '${value.toStringAsFixed(1)} Token/s',
-    UsageTrendMetric.ttft =>
-      value < 1000
-          ? '${value.round()} ms'
-          : '${(value / 1000).toStringAsFixed(2)} 秒',
-    UsageTrendMetric.traffic =>
-      value >= 1048576
-          ? '${(value / 1048576).toStringAsFixed(1)} MB'
-          : value >= 1024
-          ? '${(value / 1024).toStringAsFixed(1)} KB'
-          : '${value.round()} B',
+String formatUsageMetric(UsageTrendMetric metric, double? value) =>
+    UsageMetricReading(metric, value).formatted;
+
+/// 同一列的单位相同时可以提到表头，读屏和图表仍使用完整读数。
+class UsageMetricReading {
+  const UsageMetricReading._(this.number, this.unit);
+  final String number;
+  final String unit;
+
+  String get formatted => switch (unit) {
+    '' => number,
+    'USD' => '\$$number',
+    _ => '$number $unit',
   };
+
+  factory UsageMetricReading(UsageTrendMetric metric, double? value) {
+    if (value == null) return const UsageMetricReading._('未提供', '');
+    final (number, unit) = switch (metric) {
+      UsageTrendMetric.tokens => (formatGroupedInt(value.round()), 'Token'),
+      UsageTrendMetric.calls => (formatGroupedInt(value.round()), '次'),
+      UsageTrendMetric.cost => (
+        value > 0 && value < .00005
+            ? value.toStringAsPrecision(3)
+            : value.toStringAsFixed(4),
+        'USD',
+      ),
+      UsageTrendMetric.speed => (value.toStringAsFixed(1), 'Token/s'),
+      UsageTrendMetric.ttft =>
+        value < 1000
+            ? ('${value.round()}', 'ms')
+            : ((value / 1000).toStringAsFixed(2), '秒'),
+      UsageTrendMetric.traffic =>
+        value >= 1048576
+            ? ((value / 1048576).toStringAsFixed(1), 'MB')
+            : value >= 1024
+            ? ((value / 1024).toStringAsFixed(1), 'KB')
+            : ('${value.round()}', 'B'),
+    };
+    return UsageMetricReading._(number, unit);
+  }
 }

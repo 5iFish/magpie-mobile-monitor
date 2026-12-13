@@ -1,15 +1,18 @@
 import 'dart:math' as math;
 
+import 'package:flutter/foundation.dart' show mapEquals;
+
 import 'package:material_ui/material_ui.dart';
 
 import '../app_theme.dart';
 import 'token_format.dart';
+import 'usage_bucket_readout.dart';
 import 'usage_models.dart';
 import 'usage_repository.dart';
 import 'usage_trend.dart';
 import 'usage_trend_plot.dart';
 
-/// 名称/编号和明细是主身份通道，颜色只作辅助。三个色槽在筛选后不释放。
+/// 名称和明细是主身份通道，颜色只作辅助。三个色槽在筛选后不释放。
 class UsageSeriesRegistry {
   final _slots = <String, Map<String, int>>{};
   Map<String, int> register(
@@ -76,68 +79,80 @@ class UsageTrendCard extends StatefulWidget {
 
 class _UsageTrendCardState extends State<UsageTrendCard> {
   final _registry = UsageSeriesRegistry();
-  final _hidden = <String>{};
+  // Do not let ExpansionTile or its SelectableText children read/write the
+  // parent tab's saved scroll offset through an inherited PageStorageKey.
+  final _storage = PageStorageBucket();
   UsageTrend? _lastGood;
-  int? _selected;
-  int _shown = 5;
+  UsageTrend? _periodSnapshot;
+  DateTime? _selected;
+  int _filterRevision = 0;
   bool _texture = false;
-  bool _ascending = false;
 
   @override
   void initState() {
     super.initState();
-    _lastGood = widget.trend;
+    _rememberTrend();
+  }
+
+  void _rememberTrend() {
+    final trend = widget.trend;
+    if (trend != null) {
+      _lastGood = trend;
+      if (trend.day.isEmpty) _periodSnapshot = trend;
+      if (_selected != null &&
+          !trend.series.any(
+            (p) => p.time == _selected && trend.hasStarted(p),
+          )) {
+        _selected = null;
+      }
+    } else if (!widget.isLoading && widget.error == null) {
+      _periodSnapshot = _lastGood = null;
+      _selected = null;
+    }
   }
 
   @override
   void didUpdateWidget(covariant UsageTrendCard oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (widget.trend != null) _lastGood = widget.trend;
-    if (widget.trend == null && !widget.isLoading && widget.error == null) {
-      _lastGood = null;
-    }
+    // 单日查询只改变表格的详细程度，保留此前相同筛选的周期读数。
     if (oldWidget.period != widget.period ||
-        oldWidget.split != widget.split ||
-        oldWidget.filters != widget.filters) {
+        !mapEquals(
+          {...oldWidget.filters}..remove('day'),
+          {...widget.filters}..remove('day'),
+        )) {
+      _periodSnapshot = null;
       _selected = null;
-      _shown = 5;
-      _hidden.clear();
+      _filterRevision++;
+    } else if (widget.filters['day'] != oldWidget.filters['day']) {
+      _selected = null;
     }
-    if (_selected != null && _selected! >= (widget.trend?.series.length ?? 0)) {
-      _selected = null;
+    _rememberTrend();
+  }
+
+  void _returnToPeriod() {
+    setState(() => _selected = null);
+    if (widget.filters.containsKey('day')) {
+      widget.onFiltersChanged?.call({...widget.filters}..remove('day'));
     }
   }
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) =>
+      PageStorage(bucket: _storage, child: _buildCard(context));
+
+  Widget _buildCard(BuildContext context) {
     final theme = Theme.of(context);
     final palette = MagpieColors.of(context);
     final trend = widget.trend ?? (widget.isLoading ? _lastGood : null);
     final pendingOld = widget.trend == null && trend != null;
-    final groups = List<UsageTrendGroup>.of(
-      trend?.by[widget.split.query] ?? const [],
-    );
-    groups.sort((a, b) {
-      final av = a.valueFor(widget.metric, ranking: true);
-      final bv = b.valueFor(widget.metric, ranking: true);
-      if (av == null || bv == null) {
-        return av == null ? (bv == null ? 0 : 1) : -1;
-      }
-      final order = _ascending ? av.compareTo(bv) : bv.compareTo(av);
-      return order != 0 ? order : a.id.compareTo(b.id);
-    });
-    final chartGroups = trend?.chartBy[widget.split.query] ?? groups;
+    final chartGroups =
+        trend?.chartBy[widget.split.query] ??
+        trend?.by[widget.split.query] ??
+        const <UsageTrendGroup>[];
     final slots = _registry.register(widget.split, chartGroups);
     final colors = theme.brightness == Brightness.dark
         ? usageDarkSeries
         : usageLightSeries;
-    Color color(String id) {
-      final slot = slots[id] ?? -1;
-      return slot >= 0 ? colors[slot] : palette.secondary;
-    }
-
-    String mark(String id) =>
-        (slots[id] ?? -1) >= 0 ? '${slots[id]! + 1}' : '·';
     final plot = trend == null
         ? <UsagePlotSeries>[]
         : usagePlotSeries(
@@ -149,13 +164,17 @@ class _UsageTrendCardState extends State<UsageTrendCard> {
             colors,
             palette.secondary,
           );
-    final visiblePlot = plot
-        .where((series) => !_hidden.contains(series.id))
-        .toList();
-    final selected = _selected != null && trend != null
-        ? trend.series[_selected!]
-        : null;
-    final hasData = visiblePlot.any(
+    final selectedIndex =
+        trend?.series.indexWhere(
+          (p) => _selected != null
+              ? p.time == _selected
+              : trend.day.isNotEmpty && trend.dayKey(p) == trend.day,
+        ) ??
+        -1;
+    final selected = selectedIndex < 0 || _selected == null
+        ? null
+        : trend!.series[selectedIndex];
+    final hasData = plot.any(
       (series) => series.values.any((n) => n != null && n > 0),
     );
     final periodName =
@@ -164,10 +183,18 @@ class _UsageTrendCardState extends State<UsageTrendCard> {
             .firstOrNull
             ?.label ??
         '';
-    final sum = groups.fold<double>(
-      0,
-      (sum, group) => sum + (group.valueFor(widget.metric) ?? 0),
-    );
+    final periodTotal = trend == null || trend.day.isEmpty
+        ? trend?.total
+        : _periodSnapshot?.total;
+    final metric = widget.metric;
+    final periodValue = periodTotal?.valueFor(metric);
+    final scope = periodName == '今天' ? '今日' : periodName;
+    final headline = switch (metric) {
+      UsageTrendMetric.tokens => '$scope已确认 Token',
+      UsageTrendMetric.cost => '$scope费用（USD）',
+      UsageTrendMetric.ttft => '$scope平均首字延迟',
+      _ => '$scope${metric.label}',
+    };
 
     return Material(
       color: theme.colorScheme.surface,
@@ -182,17 +209,47 @@ class _UsageTrendCardState extends State<UsageTrendCard> {
                 Expanded(
                   child: Text('用量趋势', style: theme.textTheme.titleMedium),
                 ),
-                if (widget.isLoading)
-                  const SizedBox(
-                    width: 16,
-                    height: 16,
-                    child: CircularProgressIndicator(strokeWidth: 2),
-                  ),
                 IconButton(
-                  onPressed: () => widget.onRefresh(),
+                  onPressed: widget.isLoading ? null : () => widget.onRefresh(),
                   tooltip: '刷新用量趋势',
-                  icon: const Icon(Icons.refresh_rounded),
+                  icon: widget.isLoading
+                      ? const SizedBox.square(
+                          dimension: 18,
+                          child: CircularProgressIndicator(strokeWidth: 2),
+                        )
+                      : const Icon(Icons.refresh_rounded),
                 ),
+                if (trend != null)
+                  PopupMenuButton<_TrendAction>(
+                    tooltip: '更多趋势选项',
+                    icon: const Icon(Icons.more_horiz),
+                    onSelected: (action) {
+                      switch (action) {
+                        case _TrendAction.time:
+                          _openBuckets(trend, plot);
+                        case _TrendAction.texture:
+                          setState(() => _texture = !_texture);
+                        case _TrendAction.about:
+                          _openAbout(trend);
+                      }
+                    },
+                    itemBuilder: (_) => [
+                      if (trend.series.isNotEmpty)
+                        const PopupMenuItem(
+                          value: _TrendAction.time,
+                          child: Text('时间明细'),
+                        ),
+                      const PopupMenuItem(
+                        value: _TrendAction.about,
+                        child: Text('统计口径'),
+                      ),
+                      CheckedPopupMenuItem(
+                        value: _TrendAction.texture,
+                        checked: _texture,
+                        child: const Text('纹理辅助'),
+                      ),
+                    ],
+                  ),
                 if (widget.onOpenUsage != null)
                   IconButton(
                     onPressed: widget.onOpenUsage,
@@ -343,7 +400,9 @@ class _UsageTrendCardState extends State<UsageTrendCard> {
                 Text(trend.rangeLabel, style: theme.textTheme.bodySmall),
               if (trend.day.isNotEmpty)
                 Text(
-                  '统计明细仅 ${trend.day}，图表保留整个周期',
+                  periodTotal == null
+                      ? '已查询 ${trend.day} 完整统计，缺少周期合计'
+                      : '已查询 ${trend.day} 完整统计，顶部沿用上次周期读数',
                   style: theme.textTheme.bodySmall,
                 ),
             ],
@@ -373,6 +432,8 @@ class _UsageTrendCardState extends State<UsageTrendCard> {
             // 原网关摘要与 Requests 聚合的来源范围不同，不能拼接成同一读数。
             if (trend == null &&
                 widget.summaryFallback != null &&
+                widget.filters.isEmpty &&
+                metric == UsageTrendMetric.tokens &&
                 widget.period == UsageTrendPeriod.today)
               Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
@@ -395,18 +456,21 @@ class _UsageTrendCardState extends State<UsageTrendCard> {
                 ],
               )
             else ...[
-              Text('已确认 Token', style: theme.textTheme.bodySmall),
+              Text(headline, style: theme.textTheme.bodySmall),
               Text(
-                trend?.total.hasTokens == true
-                    ? formatTokens(trend!.total.tokens)
-                    : '—',
+                periodValue == null
+                    ? (trend == null ? '—' : '未提供')
+                    : metric == UsageTrendMetric.tokens
+                    ? formatTokens(periodTotal!.tokens)
+                    : formatUsageMetric(metric, periodValue),
+                key: const ValueKey('usage-period-value'),
                 style: theme.textTheme.headlineMedium?.copyWith(
                   color: palette.ink,
                 ),
               ),
-              if (trend != null)
+              if (periodTotal != null)
                 Text(
-                  _summaryText(trend.total),
+                  _summaryText(periodTotal, metric),
                   style: theme.textTheme.bodySmall,
                 ),
             ],
@@ -418,165 +482,69 @@ class _UsageTrendCardState extends State<UsageTrendCard> {
                 trend.total.calls == 0)
               _empty('当前周期没有已记录请求')
             else if (trend.series.isEmpty)
-              _empty('网关未返回可绘制的时间桶')
+              _empty('网关未返回可绘制的时段')
             else if (!hasData)
-              _empty(
-                _hidden.isNotEmpty
-                    ? '图表系列已隐藏，可在图例中恢复'
-                    : _emptyLabel(widget.metric),
-              )
+              _empty(_emptyLabel(widget.metric))
             else
-              Opacity(
-                opacity: widget.isLoading ? .55 : 1,
-                child: UsageTrendPlot(
-                  key: const ValueKey('usage-trend-plot'),
-                  trend: trend,
-                  series: visiblePlot,
-                  metric: widget.metric,
-                  style: widget.chartStyle,
-                  selected: _selected,
-                  texture: _texture,
-                  onSelect: (index) => setState(() => _selected = index),
-                ),
+              UsageTrendPlot(
+                key: const ValueKey('usage-trend-plot'),
+                trend: trend,
+                series: plot,
+                metric: widget.metric,
+                style: widget.chartStyle,
+                selected: selectedIndex < 0 ? null : selectedIndex,
+                texture: _texture,
+                onSelect: (index) {
+                  if (pendingOld) return;
+                  if (index == null) {
+                    _returnToPeriod();
+                  } else {
+                    final point = trend.series[index];
+                    setState(
+                      () => _selected = trend.day == trend.dayKey(point)
+                          ? null
+                          : point.time,
+                    );
+                  }
+                },
               ),
-            if (plot.isNotEmpty)
+            if (plot.isNotEmpty && hasData) ...[
+              const SizedBox(height: 6),
               Wrap(
-                spacing: 5,
-                runSpacing: 2,
-                children: [
-                  for (final series in plot)
-                    FilterChip(
-                      label: Text(
-                        '${series.mark} ${series.label}',
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                      ),
-                      avatar: Icon(
-                        widget.chartStyle == UsageTrendChartStyle.line
-                            ? Icons.show_chart
-                            : Icons.square,
-                        size: 14,
-                        color: series.color,
-                      ),
-                      selected: !_hidden.contains(series.id),
-                      showCheckmark: true,
-                      onSelected: (show) => setState(() {
-                        if (show) {
-                          _hidden.remove(series.id);
-                        } else {
-                          _hidden.add(series.id);
-                        }
-                      }),
-                    ),
-                ],
-              ),
-            if (plot.isNotEmpty)
-              Text(
-                widget.metric.isMean
-                    ? '图例可隐藏系列；统计不受隐藏影响。灰色为其余已计时系列，整体为网关统计。'
-                    : '图例可隐藏系列；统计不受隐藏影响。灰色“其他”包含剩余系列。',
-                style: theme.textTheme.bodySmall,
-              ),
-            if (selected != null && trend != null)
-              _bucketReadout(
-                trend,
-                selected,
-                chartGroups,
-                slots,
-                widget.metric,
-              ),
-            if (trend != null && trend.series.isNotEmpty)
-              Wrap(
-                spacing: 8,
-                children: [
-                  TextButton.icon(
-                    onPressed: () => _openBuckets(trend, chartGroups, slots),
-                    icon: const Icon(Icons.table_rows_outlined, size: 18),
-                    label: const Text('时间桶明细'),
-                  ),
-                  TextButton.icon(
-                    onPressed: () => setState(() => _texture = !_texture),
-                    icon: Icon(
-                      _texture ? Icons.check_box : Icons.texture,
-                      size: 18,
-                    ),
-                    label: const Text('纹理辅助'),
-                  ),
-                  if (selected != null &&
-                      trend.bucket == 'day' &&
-                      widget.onFiltersChanged != null)
-                    TextButton(
-                      onPressed: () => widget.onFiltersChanged!({
-                        ...widget.filters,
-                        'day': trend.dayKey(selected),
-                      }),
-                      child: const Text('只看这一天的统计'),
-                    ),
-                ],
-              ),
-            if (groups.isNotEmpty) ...[
-              const Divider(),
-              Row(
-                children: [
-                  Expanded(
-                    child: Text('系列统计', style: theme.textTheme.titleSmall),
-                  ),
-                  TextButton.icon(
-                    onPressed: () => setState(() => _ascending = !_ascending),
-                    icon: Icon(
-                      _ascending ? Icons.arrow_upward : Icons.arrow_downward,
-                      size: 16,
-                    ),
-                    label: Text('按${widget.metric.label}'),
-                  ),
-                ],
-              ),
-              for (final group in groups.take(_shown))
-                ExpansionTile(
-                  key: ValueKey('${widget.split.query}:${group.id}'),
-                  tilePadding: EdgeInsets.zero,
-                  childrenPadding: const EdgeInsets.only(bottom: 12),
-                  leading: Text(
-                    mark(group.id),
-                    style: theme.textTheme.titleMedium,
-                  ),
-                  title: Text(group.displayName),
-                  subtitle: Text(
-                    '${widget.metric == UsageTrendMetric.speed && group.medianFloor != null && (group.medianSpeed == null || group.floorN > group.decodeN) ? '≥' : ''}'
-                    '${formatUsageMetric(widget.metric, group.valueFor(widget.metric, ranking: true))}'
-                    '${!widget.metric.isMean && sum > 0 && group.valueFor(widget.metric) != null ? ' · ${(group.valueFor(widget.metric)! * 100 / sum).toStringAsFixed(1)}%' : ''}',
-                  ),
-                  children: [
-                    _statDetails(group),
-                    if (widget.onFiltersChanged != null)
-                      Align(
-                        alignment: Alignment.centerLeft,
-                        child: TextButton.icon(
-                          onPressed: () => _filterGroup(group),
-                          icon: Icon(
-                            Icons.filter_alt_outlined,
-                            size: 18,
-                            color: color(group.id),
-                          ),
-                          label: const Text('只看此系列'),
-                        ),
-                      ),
-                  ],
-                ),
-              if (groups.length > _shown)
-                TextButton(
-                  onPressed: () => setState(() => _shown += 10),
-                  child: Text(
-                    '再显示 ${math.min(10, groups.length - _shown)} 个系列',
-                  ),
-                ),
-              Text(
-                '费用为 USD 有效价格合计，未计价请求另列。首字延迟按已计时回复数加权；'
-                '吞吐优先使用每条回复速度的中位数，无 rates 的旧网关使用总输出 / 总解码时间。'
-                '缓存命中分母包含缓存写入，并排除 cache_unknown。',
-                style: theme.textTheme.bodySmall,
+                spacing: 18,
+                runSpacing: 8,
+                children: [for (final series in plot) _LegendEntry(series)],
               ),
             ],
+            if (trend != null &&
+                (trend.day.isNotEmpty ||
+                    chartGroups.isNotEmpty ||
+                    selected != null ||
+                    hasData))
+              UsageBucketReadout(
+                key: ValueKey(_filterRevision),
+                trend: trend,
+                point: selected,
+                periodTotal: periodTotal,
+                split: widget.split,
+                metric: metric,
+                series: plot,
+                onReturn: _returnToPeriod,
+                onFilter: widget.onFiltersChanged == null || pendingOld
+                    ? null
+                    : _filterGroup,
+                details: _statDetails,
+                onOpenDay:
+                    selected != null &&
+                        trend.bucket == 'day' &&
+                        widget.onFiltersChanged != null &&
+                        !pendingOld
+                    ? () => widget.onFiltersChanged!({
+                        ...widget.filters,
+                        'day': trend.dayKey(selected),
+                      })
+                    : null,
+              ),
           ],
         ),
       ),
@@ -621,7 +589,11 @@ class _UsageTrendCardState extends State<UsageTrendCard> {
           ),
         _detail(
           '费用（USD）',
-          group.has('cost') ? '\$${group.cost.toStringAsFixed(6)}' : '未提供',
+          group.has('cost')
+              ? group.cost > 0 && group.cost < .0000005
+                    ? formatUsageMetric(UsageTrendMetric.cost, group.cost)
+                    : '\$${group.cost.toStringAsFixed(6)}'
+              : '未提供',
         ),
         if (group.unpriced > 0) _detail('未计价请求', '${group.unpriced}'),
         _detail(
@@ -670,55 +642,42 @@ class _UsageTrendCardState extends State<UsageTrendCard> {
     child: Wrap(spacing: 8, children: [Text('$label：'), SelectableText(value)]),
   );
 
-  Widget _bucketReadout(
-    UsageTrend trend,
-    UsageTrendPoint point,
-    List<UsageTrendGroup> groups,
-    Map<String, int> slots,
-    UsageTrendMetric metric,
-  ) {
-    final parts =
-        point.by[widget.split.query] ?? const <String, UsageTrendPart>{};
-    final names = {for (final group in groups) group.id: group.displayName};
-    final entries = parts.entries.toList()
-      ..sort(
-        (a, b) => (b.value.valueFor(metric) ?? -1).compareTo(
-          a.value.valueFor(metric) ?? -1,
+  void _openAbout(UsageTrend trend) {
+    showModalBottomSheet<void>(
+      context: context,
+      showDragHandle: true,
+      builder: (context) => SafeArea(
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.fromLTRB(20, 0, 20, 24),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text('统计口径', style: Theme.of(context).textTheme.titleMedium),
+              const SizedBox(height: 12),
+              Text(
+                [
+                  if (trend.zoneLabel.isNotEmpty) trend.zoneLabel,
+                  if (trend.rangeLabel.isNotEmpty) trend.rangeLabel,
+                  'Token 包含输入、输出和缓存读写。费用按 USD 有效价格合计，未计价请求另列。',
+                  '灰色“其他”为其余系列的合计。占比以所选范围的合计为准。每个时段最多列出 24 项，未列出的用量保留在合计中。',
+                  '首字延迟按已计时回复数加权。吞吐优先取回复速度的中位数，旧网关使用总输出除以总解码时间。≥ 表示速度下界。两项独立统计，不展示占比。',
+                  '缓存命中率包含缓存写入，排除缓存状态未知的请求。',
+                ].join('\n\n'),
+              ),
+            ],
+          ),
         ),
-      );
-    return Semantics(
-      liveRegion: true,
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          const SizedBox(height: 10),
-          Text(
-            trend.pointLabel(point),
-            style: Theme.of(context).textTheme.titleSmall,
-          ),
-          _detail(
-            metric.isMean ? '整体（不相加）' : '时间桶合计',
-            formatUsageMetric(metric, point.valueFor(metric)),
-          ),
-          for (final entry in entries)
-            _detail(
-              '${(slots[entry.key] ?? -1) >= 0 ? '${slots[entry.key]! + 1}. ' : ''}'
-              '${names[entry.key] ?? entry.key}',
-              formatUsageMetric(metric, entry.value.valueFor(metric)),
-            ),
-          if (parts.isEmpty) const Text('此桶没有该维度的系列；加法空桶为 0，计时无样本为“未提供”。'),
-          if (!metric.isMean && entries.length >= 24)
-            const Text('网关时间桶最多细分 24 个系列，其余保留在整体与“其他”中。'),
-        ],
       ),
     );
   }
 
-  void _openBuckets(
-    UsageTrend trend,
-    List<UsageTrendGroup> groups,
-    Map<String, int> slots,
-  ) {
+  void _openBuckets(UsageTrend trend, List<UsagePlotSeries> plot) {
+    final metric = widget.metric;
+    final split = widget.split;
+    final points = trend.series.where(trend.hasStarted).toList();
+    final periodTotal = trend.day.isEmpty
+        ? trend.total
+        : _periodSnapshot?.total;
     showModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
@@ -728,30 +687,31 @@ class _UsageTrendCardState extends State<UsageTrendCard> {
           height: MediaQuery.sizeOf(context).height * .8,
           child: ListView.builder(
             padding: const EdgeInsets.symmetric(horizontal: 20),
-            itemCount: trend.series.length + 1,
+            itemCount: points.length + 1,
             itemBuilder: (_, index) => index == 0
                 ? Text(
                     [
-                      '时间桶明细 · ${widget.metric.label}',
+                      '时间明细 · ${metric.label}',
                       if (trend.zoneLabel.isNotEmpty) trend.zoneLabel,
                       if (trend.rangeLabel.isNotEmpty) trend.rangeLabel,
                     ].join('\n'),
                   )
                 : ExpansionTile(
-                    title: Text(trend.pointLabel(trend.series[index - 1])),
+                    title: Text(trend.pointLabel(points[index - 1])),
                     subtitle: Text(
                       formatUsageMetric(
-                        widget.metric,
-                        trend.series[index - 1].valueFor(widget.metric),
+                        metric,
+                        points[index - 1].valueFor(metric),
                       ),
                     ),
                     children: [
-                      _bucketReadout(
-                        trend,
-                        trend.series[index - 1],
-                        groups,
-                        slots,
-                        widget.metric,
+                      UsageBucketReadout(
+                        trend: trend,
+                        point: points[index - 1],
+                        periodTotal: periodTotal,
+                        split: split,
+                        metric: metric,
+                        series: plot,
                       ),
                     ],
                   ),
@@ -761,15 +721,15 @@ class _UsageTrendCardState extends State<UsageTrendCard> {
     );
   }
 
-  void _filterGroup(UsageTrendGroup group) {
+  void _filterGroup(String id) {
     final next = {...widget.filters}..remove('day');
     if (widget.split == UsageTrendSplit.modelAt) {
-      final slash = group.id.indexOf('/');
+      final slash = id.indexOf('/');
       if (slash < 0) return;
-      next['provider'] = group.id.substring(0, slash);
-      next['model'] = group.id.substring(slash + 1);
+      next['provider'] = id.substring(0, slash);
+      next['model'] = id.substring(slash + 1);
     } else {
-      next[widget.split.query] = group.id;
+      next[widget.split.query] = id;
     }
     widget.onFiltersChanged?.call(next);
   }
@@ -827,7 +787,7 @@ class _UsageTrendCardState extends State<UsageTrendCard> {
                 child: ListView(
                   children: [
                     Text('用量筛选', style: Theme.of(context).textTheme.titleLarge),
-                    const Text('筛选由网关对整个周期统计，不仅筛选已下载账本。'),
+                    const Text('筛选仅用于用量趋势，结算明细和请求账本保持不变。'),
                     const SizedBox(height: 12),
                     for (final entry in options.entries)
                       if (entry.value.isNotEmpty)
@@ -908,6 +868,33 @@ class _UsageTrendCardState extends State<UsageTrendCard> {
   }
 }
 
+enum _TrendAction { time, about, texture }
+
+class _LegendEntry extends StatelessWidget {
+  const _LegendEntry(this.series);
+  final UsagePlotSeries series;
+
+  @override
+  Widget build(BuildContext context) {
+    final label = series.label;
+    return Semantics(
+      container: true,
+      excludeSemantics: true,
+      label: '图例 $label',
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(Icons.circle, size: 11, color: series.color),
+          const SizedBox(width: 6),
+          Flexible(
+            child: Text(label, style: Theme.of(context).textTheme.bodyMedium),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
 Widget _select<T>({
   required String label,
   required T value,
@@ -976,8 +963,10 @@ String _refreshLabel(int seconds) => seconds == 0
     : seconds < 60
     ? '每 $seconds 秒'
     : '每 ${seconds ~/ 60} 分钟';
-String _summaryText(UsageTrendTotals total) => [
-  total.has('calls') ? '${formatGroupedInt(total.calls)} 次请求' : '请求数未提供',
+String _summaryText(UsageTrendTotals total, UsageTrendMetric metric) => [
+  if (total.unpriced > 0) '${formatGroupedInt(total.unpriced)} 次请求未计价',
+  if (metric != UsageTrendMetric.calls)
+    total.has('calls') ? '${formatGroupedInt(total.calls)} 次请求' : '请求数未提供',
   if (total.has('errors')) '${total.errors} 次失败',
   if (total.cacheHitRate != null)
     '缓存命中 ${(total.cacheHitRate! * 100).toStringAsFixed(2)}%',

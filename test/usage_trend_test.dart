@@ -27,6 +27,12 @@ void main() {
         if (period == UsageTrendPeriod.today) {
           expect(trend.since, DateTime.utc(2026, 12, 12, 20));
           expect(trend.tick(trend.series.first), '04:00');
+          expect(trend.pointRange(trend.series[10]), '14:00–15:00');
+          expect(trend.pointRange(trend.series[12]), '16:00–16:30');
+          final geometry = UsagePlotGeometry(trend, 400);
+          expect(geometry.count, 13);
+          expect(geometry.nearest(400), 12);
+          expect(trend.hasStarted(trend.series[13]), isFalse);
         } else if (period == UsageTrendPeriod.last24Hours) {
           expect(
             trend.until!.difference(trend.since!),
@@ -34,6 +40,11 @@ void main() {
           );
           expect(trend.tick(trend.series.first), '16:30');
           expect(trend.rangeLabel, contains('16:30:45'));
+          expect(
+            trend.pointRange(trend.series.first),
+            '2026-12-12 16:30:45–17:30:45',
+          );
+          expect(trend.pointRange(trend.series.last), '2026-12-13 16:30:45');
         } else {
           expect(trend.series.first.instant!.clock(4).hour, 4);
         }
@@ -64,6 +75,7 @@ void main() {
       expect(trend.until!.difference(trend.since!), const Duration(hours: 4));
       expect(trend.tick(trend.series.first), '01:00');
       expect(trend.tick(trend.series.last), '01:00');
+      expect(trend.pointRange(trend.series.first), '01:00 UTC-4–01:00 UTC-5');
     },
   );
 
@@ -82,6 +94,8 @@ void main() {
     expect(trend.series.length, 3);
     expect(geo.follows(1), isTrue);
     expect(geo.follows(2), isFalse);
+    expect(trend.pointRange(trend.series[1]), '08:00');
+    expect(trend.pointRange(trend.series[2]), '10:00');
     expect(geo.x(2) - geo.x(1), closeTo(2 * (geo.x(1) - geo.x(0)), .0001));
     expect(geo.nearest(geo.x(2)), 2);
   });
@@ -176,6 +190,41 @@ void main() {
     },
   );
 
+  test('cost ignores roundoff but retains a real tiny fourth provider', () {
+    final data = usageTrendFixture(UsageTrendPeriod.sevenDays);
+    List<UsagePlotSeries> plot() {
+      final trend = UsageTrend.fromJson(data);
+      const split = UsageTrendSplit.provider;
+      final groups = trend.by[split.query]!;
+      return usagePlotSeries(
+        trend,
+        split,
+        UsageTrendMetric.cost,
+        groups,
+        UsageSeriesRegistry().register(split, groups),
+        usageLightSeries,
+        Colors.grey,
+      );
+    }
+
+    expect(plot(), hasLength(3));
+    const tiny = 1e-10;
+    data['by']['provider'].add({'id': 'extra', 'cost': tiny});
+    final point = data['series'].first;
+    point['cost'] += tiny;
+    point['by']['provider']['extra'] = <String, num>{'cost': tiny};
+    final extra = plot().last;
+    expect(extra.id, '::other');
+    expect(extra.values.first, closeTo(tiny, 1e-15));
+    expect(extra.values.skip(1), everyElement(0));
+    expect(formatUsageMetric(UsageTrendMetric.cost, tiny), isNot(r'$0.0000'));
+    // Even when the total no longer has precision to include this part,
+    // an explicit nonzero fourth value must not be discarded as noise.
+    point['cost'] -= tiny;
+    point['by']['provider']['extra']['cost'] = 1e-20;
+    expect(plot().last.values.first, 1e-20);
+  });
+
   test('line additive zeros continue; timing gaps remain null; Other preserves totals', () {
     final trend = UsageTrend.fromJson(
       usageTrendFixture(UsageTrendPeriod.today),
@@ -199,7 +248,8 @@ void main() {
         trend.series[i].tokens,
       );
     }
-    expect(tokenSeries.first.values.last, 0);
+    expect(tokenSeries.first.values.last, isNull);
+    expect(tokenSeries.first.values[12], isNotNull);
     final timings = usagePlotSeries(
       trend,
       UsageTrendSplit.model,
@@ -332,95 +382,89 @@ void main() {
     }
   });
 
-  test(
-    'stock magpie response without zone/since/until renders clean offset range and bucket labels',
-    () {
-      final today = UsageTrend.fromJson({
-        'period': 'today',
-        'bucket': 'hour',
-        'calls': 12,
-        'input': 100,
-        'output': 50,
-        'cache_read': 0,
-        'cache_write': 0,
-        'series': [
-          {'time': '2026-12-13T00:00:00+08:00', 'label': '00', 'by': {}},
-          {'time': '2026-12-13T01:00:00+08:00', 'label': '01', 'by': {}},
-          {'time': '2026-12-13T23:00:00+08:00', 'label': '23', 'by': {}},
-        ],
-        'by': {},
-      });
-      expect(today.hasBounds, isFalse);
-      expect(today.zoneLabel, isEmpty);
-      expect(today.rangeLabel, '统计范围 2026-12-13 00:00 — 23:00（UTC+8）');
-      expect(today.rangeLabel, isNot(contains('旧网关')));
-      expect(today.pointLabel(today.series[1]), '2026-12-13 01:00 UTC+8');
-      expect(today.pointLabel(today.series[1]), isNot(contains('未提供')));
-      expect(today.tick(today.series[1]), '01:00');
+  test('stock magpie response without zone/since/until renders clean offset range and bucket labels', () {
+    final today = UsageTrend.fromJson({
+      'period': 'today',
+      'bucket': 'hour',
+      'calls': 12,
+      'input': 100,
+      'output': 50,
+      'cache_read': 0,
+      'cache_write': 0,
+      'series': [
+        {'time': '2026-12-13T00:00:00+08:00', 'label': '00', 'by': {}},
+        {'time': '2026-12-13T01:00:00+08:00', 'label': '01', 'by': {}},
+        {'time': '2026-12-13T23:00:00+08:00', 'label': '23', 'by': {}},
+      ],
+      'by': {},
+    });
+    expect(today.hasBounds, isFalse);
+    expect(today.zoneLabel, isEmpty);
+    expect(today.rangeLabel, '统计范围 2026-12-13 00:00 — 23:00（UTC+8）');
+    expect(today.rangeLabel, isNot(contains('旧网关')));
+    expect(today.pointLabel(today.series[1]), '2026-12-13 01:00 UTC+8');
+    expect(today.pointLabel(today.series[1]), isNot(contains('未提供')));
+    expect(today.tick(today.series[1]), '01:00');
 
-      final shifted = UsageTrend.fromJson({
-        'period': 'today',
-        'bucket': 'hour',
-        'calls': 4,
-        'input': 40,
-        'output': 20,
-        'cache_read': 0,
-        'cache_write': 0,
-        'series': [
-          {'time': '2026-12-13T00:00:00+04:00', 'label': '04', 'by': {}},
-          {'time': '2026-12-13T23:00:00+04:00', 'label': '03', 'by': {}},
-        ],
-        'by': {},
-      });
-      expect(shifted.zoneLabel, 'UTC+8 · 日界线 04:00');
-      expect(
-        shifted.rangeLabel,
-        '统计范围 2026-12-13 04:00 — 2026-12-14 03:00（UTC+8）',
-      );
-      expect(shifted.pointLabel(shifted.series.first), '2026-12-13 04:00 UTC+8');
+    final shifted = UsageTrend.fromJson({
+      'period': 'today',
+      'bucket': 'hour',
+      'calls': 4,
+      'input': 40,
+      'output': 20,
+      'cache_read': 0,
+      'cache_write': 0,
+      'series': [
+        {'time': '2026-12-13T00:00:00+04:00', 'label': '04', 'by': {}},
+        {'time': '2026-12-13T23:00:00+04:00', 'label': '03', 'by': {}},
+      ],
+      'by': {},
+    });
+    expect(shifted.zoneLabel, 'UTC+8 · 日界线 04:00');
+    expect(
+      shifted.rangeLabel,
+      '统计范围 2026-12-13 04:00 — 2026-12-14 03:00（UTC+8）',
+    );
+    expect(shifted.pointLabel(shifted.series.first), '2026-12-13 04:00 UTC+8');
 
-      final rolling = UsageTrend.fromJson({
-        'period': 'last:24h',
-        'bucket': 'hour',
-        'calls': 5,
-        'input': 50,
-        'output': 25,
-        'cache_read': 0,
-        'cache_write': 0,
-        'series': [
-          {'time': '2026-12-12T06:15:30Z', 'label': '06', 'by': {}},
-          {'time': '2026-12-13T06:15:30Z', 'label': '06', 'by': {}},
-        ],
-        'by': {},
-      });
-      expect(rolling.zoneLabel, isEmpty);
-      expect(
-        rolling.rangeLabel,
-        '滚动 24 小时 2026-12-12 06:15 — 2026-12-13 06:15（UTC）',
-      );
-      expect(
-        rolling.pointLabel(rolling.series.first),
-        '2026-12-12 06:15:30 UTC',
-      );
+    final rolling = UsageTrend.fromJson({
+      'period': 'last:24h',
+      'bucket': 'hour',
+      'calls': 5,
+      'input': 50,
+      'output': 25,
+      'cache_read': 0,
+      'cache_write': 0,
+      'series': [
+        {'time': '2026-12-12T06:15:30Z', 'label': '06', 'by': {}},
+        {'time': '2026-12-13T06:15:30Z', 'label': '06', 'by': {}},
+      ],
+      'by': {},
+    });
+    expect(rolling.zoneLabel, isEmpty);
+    expect(
+      rolling.rangeLabel,
+      '滚动 24 小时 2026-12-12 06:15 — 2026-12-13 06:15（UTC）',
+    );
+    expect(rolling.pointLabel(rolling.series.first), '2026-12-12 06:15:30 UTC');
 
-      final week = UsageTrend.fromJson({
-        'period': '7d',
-        'bucket': 'day',
-        'calls': 9,
-        'input': 90,
-        'output': 45,
-        'cache_read': 0,
-        'cache_write': 0,
-        'series': [
-          {'time': '2026-12-07T00:00:00+08:00', 'label': 'Dec 7', 'by': {}},
-          {'time': '2026-12-13T00:00:00+08:00', 'label': 'Dec 13', 'by': {}},
-        ],
-        'by': {},
-      });
-      expect(week.zoneLabel, isEmpty);
-      expect(week.rangeLabel, '统计范围 2026-12-07 — 2026-12-13（UTC+8）');
-      expect(week.tick(week.series.first), '12/7');
-      expect(week.pointLabel(week.series.first), '2026-12-07 UTC+8');
-    },
-  );
+    final week = UsageTrend.fromJson({
+      'period': '7d',
+      'bucket': 'day',
+      'calls': 9,
+      'input': 90,
+      'output': 45,
+      'cache_read': 0,
+      'cache_write': 0,
+      'series': [
+        {'time': '2026-12-07T00:00:00+08:00', 'label': 'Dec 7', 'by': {}},
+        {'time': '2026-12-13T00:00:00+08:00', 'label': 'Dec 13', 'by': {}},
+      ],
+      'by': {},
+    });
+    expect(week.zoneLabel, isEmpty);
+    expect(week.rangeLabel, '统计范围 2026-12-07 — 2026-12-13（UTC+8）');
+    expect(week.tick(week.series.first), '12/7');
+    expect(week.pointLabel(week.series.first), '2026-12-07 UTC+8');
+  });
 }
