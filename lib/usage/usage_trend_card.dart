@@ -401,8 +401,8 @@ class _UsageTrendCardState extends State<UsageTrendCard> {
               if (trend.day.isNotEmpty)
                 Text(
                   periodTotal == null
-                      ? '已查询 ${trend.day} 完整统计，缺少周期合计'
-                      : '已查询 ${trend.day} 完整统计，顶部沿用上次周期读数',
+                      ? '已查询网关日 ${trend.day} 完整统计，缺少周期合计'
+                      : '已查询网关日 ${trend.day} 完整统计，顶部沿用上次周期读数',
                   style: theme.textTheme.bodySmall,
                 ),
             ],
@@ -444,7 +444,7 @@ class _UsageTrendCardState extends State<UsageTrendCard> {
                   ),
                   if (widget.summaryFallback!.since != null)
                     Text(
-                      '网关摘要起点 ${widget.summaryFallback!.since!.toUtc().toIso8601String()}',
+                      '网关摘要起点（手机时间）${formatLocalTimestamp(widget.summaryFallback!.since!)}；截止时间未提供',
                       style: theme.textTheme.bodySmall,
                     ),
                   Text(

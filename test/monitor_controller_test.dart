@@ -108,6 +108,34 @@ void main() {
   );
 
   test(
+    'device-zone changes refresh trends and keep gateway-day filters',
+    () async {
+      final gateway = await instances.add(
+        name: 'Home',
+        address: 'http://localhost:8317',
+        secret: 'fixture',
+      );
+      await instances.select(gateway.id);
+      await controller.initialize();
+      controller.setTrendVisible(true);
+      await controller.setTrendFilters({'agent': 'codex', 'day': '2026-12-13'});
+      expect(source.trendRequests, hasLength(1));
+      expect(source.trendRequests.single.$1, '');
+      expect(source.trendRequests.single.$2['agent'], 'codex');
+      expect(source.trendRequests.single.$2['day'], '2026-12-13');
+
+      await controller.updateTimeZone('America/New_York');
+
+      expect(controller.trendFilters, {'agent': 'codex', 'day': '2026-12-13'});
+      expect(source.trendRequests, hasLength(2));
+      expect(source.trendRequests.last.$1, 'America/New_York');
+      expect(source.trendRequests.last.$2['agent'], 'codex');
+      expect(source.trendRequests.last.$2['day'], '2026-12-13');
+      expect(controller.trendFor(UsageTrendPeriod.today)?.period, 'today');
+    },
+  );
+
+  test(
     'late range and filter reads cannot replace the selected trend',
     () async {
       final gateway = await instances.add(
@@ -244,6 +272,7 @@ class _FakeRouteFeed implements RouteFeedSource {
 class _FakeUsageSource implements UsageSource {
   bool failSummaryReads = false;
   Completer<UsageTrend>? pendingTrend;
+  final trendRequests = <(String, Map<String, String>)>[];
 
   @override
   Future<UsageSummary> readSummary(
@@ -265,6 +294,7 @@ class _FakeUsageSource implements UsageSource {
     required String timeZone,
     Map<String, String> filters = const {},
   }) async {
+    trendRequests.add((timeZone, Map.unmodifiable(filters)));
     final pending = pendingTrend;
     pendingTrend = null;
     if (pending != null) return pending.future;

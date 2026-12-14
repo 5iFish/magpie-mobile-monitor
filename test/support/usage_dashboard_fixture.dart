@@ -96,6 +96,7 @@ class _Feed extends Fake implements RouteFeedSource {
 
 class FixtureUsage extends Fake with ChangeNotifier implements UsageRepository {
   int trendReads = 0;
+  final requestedZones = <String>[];
   int summaryReads = 0;
   Completer<void>? pending;
   @override
@@ -106,6 +107,7 @@ class FixtureUsage extends Fake with ChangeNotifier implements UsageRepository {
     Map<String, String> filters = const {},
   }) async {
     trendReads++;
+    requestedZones.add(timeZone);
     await pending?.future;
     return UsageTrend.fromJson(usageTrendFixture(period, filters: filters));
   }
@@ -145,7 +147,7 @@ class FixtureUsage extends Fake with ChangeNotifier implements UsageRepository {
     UsageLedgerRow.fromJson({
       'id': 'x',
       'route_id': 10,
-      't': DateTime.now().toIso8601String(),
+      't': DateTime.now().toUtc().toIso8601String(),
       'agent': 'Codex',
       'model': 'GPT-6',
       'provider': 'OpenAI',

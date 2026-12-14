@@ -54,6 +54,24 @@ void main() {
     expect((messages[2] as RouteChanged).cursor, 'boot:8');
   });
 
+  test('only parses route timestamps with an explicit zone', () {
+    final absolute = RouteActivity.fromJson({
+      'id': 'r-time',
+      'time': '2026-12-13T16:00:00+08:00',
+      'attempt': 1,
+      'phase': 'done',
+    });
+    final unzoned = RouteActivity.fromJson({
+      'id': 'r-ambiguous',
+      'time': '2026-12-13T16:00:00',
+      'attempt': 1,
+      'phase': 'done',
+    });
+
+    expect(absolute.time, DateTime.utc(2026, 12, 13, 8));
+    expect(unzoned.time, isNull);
+  });
+
   test('decodes a snapshot that starts after a request has already begun', () {
     final snapshot = RouteSnapshot.fromJson({
       'cursor': 'boot:12',

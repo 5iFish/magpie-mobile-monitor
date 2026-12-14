@@ -1,3 +1,5 @@
+import 'usage_time_zone.dart';
+
 String formatTokens(int value) {
   if (value < 1000000) return formatGroupedInt(value);
   final millions = value / 1000000;
@@ -26,16 +28,13 @@ String formatRelativeTime(DateTime value, {DateTime? now}) {
 }
 
 String formatShortTimestamp(DateTime value, {DateTime? now}) {
-  final local = value.toLocal();
-  final ref = (now ?? DateTime.now()).toLocal();
-  final hh = local.hour.toString().padLeft(2, '0');
-  final mm = local.minute.toString().padLeft(2, '0');
-  if (local.year == ref.year &&
-      local.month == ref.month &&
-      local.day == ref.day) {
-    return '$hh:$mm';
-  }
-  final mon = local.month.toString().padLeft(2, '0');
-  final day = local.day.toString().padLeft(2, '0');
-  return '$mon-$day $hh:$mm';
+  final local = UsageLocalTime.device(value);
+  final ref = UsageLocalTime.device(now ?? DateTime.now());
+  final time = local.format(withDate: false);
+  return local.date == ref.date ? time : '${local.date.substring(5)} $time';
+}
+
+String formatLocalTimestamp(DateTime value) {
+  final local = UsageLocalTime.device(value);
+  return '${local.format()} ${local.zone}';
 }

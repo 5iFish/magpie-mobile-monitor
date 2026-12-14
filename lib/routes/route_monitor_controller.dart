@@ -221,9 +221,11 @@ class RouteMonitorController extends ChangeNotifier {
       final cached = RouteMonitorState.decode(
         rows.single['payload']! as String,
       );
-      if (cached.lastHealthyAt == null) return;
       _state = cached;
-      _lastSuccessfulReadAt = cached.lastHealthyAt;
+      // 旧缓存的本地观察时间缺少偏移，换区后只能恢复数据，不能据此判断新鲜度。
+      _lastSuccessfulReadAt = cached.lastHealthyAt?.isUtc == true
+          ? cached.lastHealthyAt
+          : null;
       _stale = true;
       _connectionIssue = null;
       _stateRevision++;
@@ -244,7 +246,7 @@ class RouteMonitorController extends ChangeNotifier {
         'instance_id': instance.id,
         'data_key': 'route_monitor',
         'payload': state.encode(),
-        'observed_at': observedAt.toIso8601String(),
+        'observed_at': observedAt.toUtc().toIso8601String(),
         'secret_version': instance.secretVersion,
       }, conflictAlgorithm: ConflictAlgorithm.replace);
     } catch (_) {

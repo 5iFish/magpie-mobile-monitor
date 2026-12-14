@@ -2,6 +2,8 @@ import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
 
+import 'usage_time_zone.dart';
+
 enum UsageTrendPeriod {
   today('today', '今天'),
   last24Hours('last:24h', '24 小时'),
@@ -206,60 +208,24 @@ class UsageTrendGroup extends UsageTrendTotals {
       : name;
 }
 
-/// 保留 RFC3339 原始偏移，避免把网关日界线转换为手机日界线。
-/// dayStart 是网关 dayzone 对真实时钟的偏移，不能再次更改 UTC instant。
+/// RFC3339 已包含 dayzone 的偏移。原始日期仅用于网关 day 筛选。
 @immutable
 class UsageTrendInstant {
-  const UsageTrendInstant._(this.utc, this.wall, this.offsetMinutes);
+  const UsageTrendInstant._(this.utc, this.gatewayDay);
   final DateTime utc;
-  final DateTime wall;
-  final int? offsetMinutes;
+  final String gatewayDay;
 
   static UsageTrendInstant? parse(Object? source) {
-    if (source is! String) return null;
-    final utc = DateTime.tryParse(source);
-    final match = RegExp(
-      r'^(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?)(Z|z|[+-]\d\d:\d\d)?$',
-    ).firstMatch(source.trim());
-    if (utc == null || match == null) return null;
-    final wall = DateTime.tryParse('${match[1]}Z');
-    if (wall == null) return null;
-    final offset = _parseOffsetMinutes(match[2]);
-    return UsageTrendInstant._(utc.toUtc(), wall, offset);
-  }
-
-  static int? _parseOffsetMinutes(String? raw) {
-    if (raw == null || raw.isEmpty) return null;
-    if (raw == 'Z' || raw == 'z') return 0;
-    final sign = raw.startsWith('-') ? -1 : 1;
-    final hours = int.tryParse(raw.substring(1, 3));
-    final minutes = int.tryParse(raw.substring(4, 6));
-    if (hours == null || minutes == null) return null;
-    return sign * (hours * 60 + minutes);
-  }
-
-  String get offsetLabel {
-    final offset = offsetMinutes;
-    if (offset == null) return '';
-    if (offset == 0) return 'UTC';
-    final sign = offset > 0 ? '+' : '-';
-    final abs = offset.abs();
-    final hours = abs ~/ 60;
-    final minutes = abs % 60;
-    return minutes == 0 ? 'UTC$sign$hours' : 'UTC$sign$hours:${_two(minutes)}';
-  }
-
-  DateTime clock(int dayStart) => wall.add(Duration(hours: dayStart));
-  String format(int dayStart, {bool date = true, bool seconds = false}) {
-    final value = clock(dayStart);
-    return '${date ? '${value.year}-${_two(value.month)}-${_two(value.day)} ' : ''}'
-        '${_two(value.hour)}:${_two(value.minute)}'
-        '${seconds ? ':${_two(value.second)}' : ''}';
-  }
-
-  String formatDate(int dayStart) {
-    final value = clock(dayStart);
-    return '${value.year}-${_two(value.month)}-${_two(value.day)}';
+    if (source is! String ||
+        !RegExp(
+          r'^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?(?:[Zz]|[+-]\d\d:\d\d)$',
+        ).hasMatch(source)) {
+      return null;
+    }
+    final utc = parseAbsoluteInstant(source);
+    return utc == null
+        ? null
+        : UsageTrendInstant._(utc, source.substring(0, 10));
   }
 }
 
@@ -306,6 +272,7 @@ class UsageTrend {
     this.sinceInstant,
     this.untilInstant,
     this.day = '',
+    this._local = UsageLocalTime.device,
   });
 
   final String period;
@@ -320,135 +287,87 @@ class UsageTrend {
   final UsageTrendInstant? sinceInstant;
   final UsageTrendInstant? untilInstant;
   final String day;
+  final UsageLocalTime Function(DateTime) _local;
   DateTime? get since => sinceInstant?.utc;
   DateTime? get until => untilInstant?.utc;
-  bool get hasBounds => zone.isNotEmpty && since != null && until != null;
+  bool get hasBounds => since != null && until != null;
+  bool get _rolling => period == 'last:24h';
 
-  int get _inferredDayStart {
-    if (hasBounds) return dayStart;
-    if (bucket != 'hour' || series.isEmpty) return 0;
-    final first = series.first;
-    final instant = first.instant;
-    final labelHour = int.tryParse(first.label);
-    if (instant == null ||
-        labelHour == null ||
-        labelHour < 0 ||
-        labelHour > 23) {
-      return 0;
-    }
-    return (labelHour - instant.wall.hour + 24) % 24;
-  }
-
-  String _offsetLabelFor(UsageTrendInstant? instant, {int? shiftHours}) {
-    final raw = instant?.offsetMinutes;
-    if (raw == null) return '';
-    final effective = raw + (shiftHours ?? _inferredDayStart) * 60;
-    if (effective == 0) return 'UTC';
-    final sign = effective > 0 ? '+' : '-';
-    final abs = effective.abs();
-    final hours = abs ~/ 60;
-    final minutes = abs % 60;
-    return minutes == 0 ? 'UTC$sign$hours' : 'UTC$sign$hours:${_two(minutes)}';
-  }
-
-  String get _seriesOffsetLabel {
-    if (series.isEmpty) return '';
-    final shift = _inferredDayStart;
-    final offsets = <String>{
-      for (final point in series)
-        if (_offsetLabelFor(point.instant, shiftHours: shift) case final label
-            when label.isNotEmpty)
-          label,
-    };
-    if (offsets.length == 1) return offsets.single;
-    return _offsetLabelFor(series.last.instant, shiftHours: shift);
-  }
+  // 只把网关显式返回的 until 当作范围截止；自然日的最后一项仍是桶起点。
+  DateTime? get _rangeEnd => until;
 
   String get rangeLabel {
-    final prefix = period == 'last:24h' ? '滚动 24 小时' : '统计范围';
-    if (hasBounds) {
-      return '$prefix ${sinceInstant!.format(dayStart, seconds: true)} — '
-          '${untilInstant!.format(dayStart, seconds: true)}';
+    final firstBucket = series.firstOrNull?.time;
+    final start = since;
+    final end = until;
+    final prefix = _rolling ? '滚动 24 小时' : '统计范围';
+    if (start == null) {
+      if (firstBucket == null) {
+        return end == null
+            ? ''
+            : '$prefix 起点未提供；截至 ${_local(end).format(seconds: true)}';
+      }
+      final first = _local(firstBucket).format(seconds: _rolling);
+      final tail = end == null
+          ? '截止时间未提供'
+          : '截至 ${_local(end).format(seconds: true)}';
+      return '$prefix 起点未提供；首个网关时段 $first；$tail';
     }
-    if (series.isEmpty) return '';
-    final first = series.first.instant;
-    final last = series.last.instant;
-    if (first == null || last == null) return '';
-    final shift = _inferredDayStart;
-    final offset = _seriesOffsetLabel;
-    final suffix = offset.isEmpty ? '' : '（$offset）';
-    if (bucket == 'hour') {
-      final firstClock = first.clock(shift);
-      final lastClock = last.clock(shift);
-      final sameDay =
-          firstClock.year == lastClock.year &&
-          firstClock.month == lastClock.month &&
-          firstClock.day == lastClock.day;
-      final endText = sameDay
-          ? last.format(shift, date: false)
-          : last.format(shift);
-      return '$prefix ${first.format(shift)} — $endText$suffix';
+    final from = _local(start);
+    final text = from.format(seconds: _rolling || since != null);
+    if (end == null) return '$prefix $text 起，截止时间未提供';
+    final to = _local(end);
+    final finish = to.format(seconds: true);
+    if (from.offset != to.offset) {
+      return '$prefix $text ${from.zone} — $finish ${to.zone}';
     }
-    final startDate = first.formatDate(0);
-    final endDate = last.formatDate(0);
-    if (startDate == endDate) return '$prefix $startDate$suffix';
-    return '$prefix $startDate — $endDate$suffix';
+    return '$prefix $text — $finish';
   }
 
   String get zoneLabel {
-    if (zone.isNotEmpty) {
-      return '${zone == 'Local' ? '网关本地时区' : zone} · 日界线 ${_two(dayStart)}:00';
-    }
-    final shift = _inferredDayStart;
-    if (shift > 0) {
-      final offset = _seriesOffsetLabel;
-      final prefix = offset.isEmpty ? '按网关时间' : offset;
-      return '$prefix · 日界线 ${_two(shift)}:00';
-    }
-    return '';
+    final start = since ?? series.firstOrNull?.time;
+    final end = _rangeEnd ?? series.lastOrNull?.time;
+    final zones = {
+      if (start != null) _local(start).zone,
+      if (end != null) _local(end).zone,
+    };
+    final offset = zones.isEmpty ? '' : '（${zones.join(' / ')}）';
+    return '手机时间$offset · ${_rolling ? '网关滚动统计' : '按网关日统计'}';
   }
 
   String tick(UsageTrendPoint point) {
-    final instant = point.instant;
-    if (!hasBounds && point.label.isNotEmpty) {
-      if (bucket == 'hour') {
-        return '${point.label}:${_two(instant?.wall.minute ?? 0)}';
-      }
-      if (instant != null) {
-        return '${instant.wall.month}/${instant.wall.day}';
-      }
-      return point.label;
-    }
-    if (bucket == 'hour' && instant != null) {
-      return instant.format(dayStart, date: false);
-    }
-    if (instant != null) {
-      final value = instant.clock(dayStart);
-      return '${value.month}/${value.day}';
-    }
-    return point.label;
+    final local = _local(point.time!);
+    final index = series.indexOf(point);
+    bool changesDay(UsageTrendPoint adjacent) =>
+        _local(adjacent.time!).date != local.date;
+    final adjacentChangesDay =
+        index > 0 && changesDay(series[index - 1]) ||
+        index + 1 < series.length && changesDay(series[index + 1]);
+    final wallClock = local.format(withDate: true);
+    final repeated = series.any((other) {
+      if (identical(other, point)) return false;
+      final candidate = _local(other.time!);
+      return candidate.format(withDate: true) == wallClock &&
+          candidate.offset != local.offset;
+    });
+    final clock = bucket == 'hour'
+        ? local.format(withDate: adjacentChangesDay)
+        : '${local.clock.month}/${local.clock.day}';
+    return repeated ? '$clock ${local.zone}' : clock;
   }
 
   ({String date, String time, String zone}) pointStamp(UsageTrendPoint point) {
-    final instant = point.instant;
-    if (instant == null) return (date: point.label, time: '', zone: '');
-    final shift = _inferredDayStart;
+    final local = _local(point.time!);
     return (
-      date: instant.formatDate(shift),
-      time: hasBounds || bucket == 'hour'
-          ? instant.format(shift, date: false, seconds: period == 'last:24h')
-          : '',
-      zone: hasBounds ? zone : _offsetLabelFor(instant, shiftHours: shift),
+      date: local.date,
+      time: local.format(withDate: false, seconds: _rolling),
+      zone: local.zone,
     );
   }
 
   String pointLabel(UsageTrendPoint point) {
     final stamp = pointStamp(point);
-    return [
-      stamp.date,
-      stamp.time,
-      stamp.zone,
-    ].where((s) => s.isNotEmpty).join(' ');
+    return '${stamp.date} ${stamp.time} ${stamp.zone}';
   }
 
   bool hasStarted(UsageTrendPoint point) =>
@@ -457,47 +376,53 @@ class UsageTrend {
   // 有些网关会预填今天剩余的整点。保留原始响应，只向图表和明细开放已开始的时段。
   int get startedCount => series.takeWhile(hasStarted).length;
 
-  // 只用实际相邻的整小时边界，或网关明确给出的截止时间。
-  // 无法确定终点时显示起点，避免把缺口或未结束的小时画成完整时段。
+  // 只采用真实相邻的桶边界或网关截止时间。自然日可能跨越夏令时变化。
   String pointRange(UsageTrendPoint point) {
-    if (bucket != 'hour') return dayKey(point);
-    final start = point.instant!;
-    final shift = _inferredDayStart;
-    final rolling = period == 'last:24h';
-    final withDate =
-        rolling ||
-        start.formatDate(shift) !=
-            (sinceInstant ?? series.first.instant!).formatDate(shift);
-    final from = start.format(shift, date: withDate, seconds: rolling);
-    if (!hasStarted(point)) return '$from 未开始';
+    final start = point.time!;
     final index = series.indexOf(point);
     final next = index >= 0 && index + 1 < series.length
-        ? series[index + 1].instant
+        ? series[index + 1].time
         : null;
-    final end = next == null || until != null && next.utc.isAfter(until!)
-        ? untilInstant
+    final end = next == null || until != null && next.isAfter(until!)
+        ? until
         : next;
-    if (end == null ||
-        !end.utc.isAfter(start.utc) ||
-        end.utc.difference(start.utc) > const Duration(hours: 1)) {
-      return from;
+    final maxSpan = Duration(hours: bucket == 'hour' ? 1 : 26);
+    final from = _local(start);
+    final to =
+        end != null && end.isAfter(start) && end.difference(start) <= maxSpan
+        ? _local(end)
+        : null;
+    final crossesDay = to != null && to.date != from.date;
+    final withDate =
+        bucket != 'hour' ||
+        _rolling ||
+        crossesDay ||
+        from.date != _local(since ?? series.first.time!).date;
+    final text = from.format(withDate: withDate, seconds: _rolling);
+    if (!hasStarted(point)) return '$text 未开始';
+    if (to == null) return bucket == 'hour' ? text : '$text 起';
+    final finish = to.format(withDate: crossesDay, seconds: _rolling);
+    if (from.offset != to.offset) {
+      return '$text ${from.zone}–$finish ${to.zone}';
     }
-    final to = end.format(shift, date: false, seconds: rolling);
-    if (start.offsetMinutes != end.offsetMinutes) {
-      return '$from ${_offsetLabelFor(start)}–$to ${_offsetLabelFor(end)}';
+    if (!crossesDay &&
+        from.format(withDate: false, seconds: _rolling) == finish) {
+      return '$text 起';
     }
-    if (!rolling && start.format(shift, date: false) == to) return '$from 起';
-    return '$from–$to';
+    return '$text–$finish';
   }
 
-  String dayKey(UsageTrendPoint point) {
-    final wall = point.instant?.wall;
-    return wall == null
-        ? ''
-        : '${wall.year}-${_two(wall.month)}-${_two(wall.day)}';
+  String dayKey(UsageTrendPoint point) => point.instant!.gatewayDay;
+
+  String get selectedDayRange {
+    final point = series.where((p) => dayKey(p) == day).firstOrNull;
+    return point == null ? '网关日 $day' : pointRange(point);
   }
 
-  factory UsageTrend.fromJson(Map<String, dynamic> json) {
+  factory UsageTrend.fromJson(
+    Map<String, dynamic> json, {
+    UsageLocalTime Function(DateTime) local = UsageLocalTime.device,
+  }) {
     if (json['series'] is! List || json['by'] is! Map) {
       throw const FormatException('网关未提供分时用量和拆分统计，请更新 Magpie。');
     }
@@ -517,6 +442,7 @@ class UsageTrend {
       throw const FormatException('网关返回的统计范围结束时间早于开始时间。');
     }
     return UsageTrend(
+      local: local,
       period: _text(json['period']),
       bucket: _text(json['bucket']),
       zone: _text(json['zone']),
@@ -586,4 +512,3 @@ Map<int, int> _rateBins(Object? value) => Map.unmodifiable({
 Map<String, dynamic> _map(Object? value) =>
     value is Map<String, dynamic> ? value : const {};
 String _text(Object? value) => value is String ? value : '';
-String _two(int value) => value.toString().padLeft(2, '0');

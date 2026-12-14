@@ -42,6 +42,60 @@ void main() {
         ],
       }).rows.single;
 
+  test(
+    'absolute usage times require an explicit offset and retain the instant',
+    () {
+      final row = UsageFeedPage.fromJson({
+        'rows': [gatewayRow()],
+      }).rows.single;
+      final ambiguous = UsageFeedPage.fromJson({
+        'rows': [
+          {...gatewayRow(), 't': '2026-12-11T01:46:52'},
+        ],
+      }).rows.single;
+      final summary = UsageSummary.fromJson({
+        'period': 'today',
+        'since': '2026-12-13T16:00:00Z',
+        'series': [],
+      });
+      final ambiguousSummary = UsageSummary.fromJson({
+        'period': 'today',
+        'since': '2026-12-13T16:00:00',
+        'series': [],
+      });
+
+      expect(row.time, DateTime.utc(2026, 12, 11, 1, 46, 52));
+      expect(ambiguous.time, isNull);
+      expect(summary.since, DateTime.utc(2026, 12, 13, 16));
+      expect(ambiguousSummary.since, isNull);
+    },
+  );
+
+  test(
+    'quota timestamps stay absolute and unzoned reset labels remain unknown',
+    () {
+      final quota = ProviderQuota.fromJson({
+        'provider': 'p',
+        'name': 'Provider',
+        'kind': 'usage',
+        'asOf': '2026-12-13T16:00:00Z',
+        'readAt': '2026-12-13T16:01:00',
+        'windows': [
+          {
+            'name': 'week',
+            'resetsAt': '2026-12-14T00:00:00+08:00',
+            'notReadSince': '2026-12-13T12:00:00Z',
+          },
+        ],
+      });
+
+      expect(quota.asOf, DateTime.utc(2026, 12, 13, 16));
+      expect(quota.readAt, isNull);
+      expect(quota.windows.single.resetAt, DateTime.utc(2026, 12, 13, 16));
+      expect(quota.windows.single.notReadSince, DateTime.utc(2026, 12, 13, 12));
+    },
+  );
+
   test('reads a ledger page as the gateway sends it', () {
     final page = UsageFeedPage.fromJson({
       'rows': [

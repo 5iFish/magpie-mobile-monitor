@@ -220,6 +220,12 @@ class UsagePage extends StatelessWidget {
                       '明细周期 · ${period.label}，不应用趋势筛选',
                       style: theme.textTheme.bodySmall,
                     ),
+                    Text(
+                      summary?.since == null
+                          ? '统计口径 · 按网关周期；未收到可定位的绝对起点，列表回退到手机日历起点，截止按手机时钟过滤'
+                          : '统计口径 · 按网关周期；起点 ${formatLocalTimestamp(summary!.since!)}；接口未提供截止时刻，明细按手机当前时刻过滤',
+                      style: theme.textTheme.bodySmall,
+                    ),
                     const SizedBox(height: 8),
                     if (visibleRows.isEmpty)
                       Padding(

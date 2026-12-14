@@ -2,6 +2,8 @@ import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
 
+import '../usage/usage_time_zone.dart';
+
 @immutable
 class RouteActivity {
   const RouteActivity({
@@ -35,9 +37,7 @@ class RouteActivity {
   factory RouteActivity.fromJson(Map<String, dynamic> json) {
     return RouteActivity(
       id: json['id'] is String ? json['id'] as String : '',
-      time: json['time'] is String
-          ? DateTime.tryParse(json['time'] as String)
-          : null,
+      time: parseAbsoluteInstant(json['time']),
       agent: json['agent'] is String ? json['agent'] as String : '',
       provider: json['provider'] is String ? json['provider'] as String : null,
       model: json['model'] is String ? json['model'] as String : null,

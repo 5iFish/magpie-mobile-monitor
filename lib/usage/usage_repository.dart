@@ -8,6 +8,7 @@ import '../connections/remote_client.dart';
 import '../connections/remote_instance.dart';
 import '../storage/mobile_database.dart';
 import 'usage_models.dart';
+import 'usage_time_zone.dart';
 import 'usage_trend.dart';
 
 abstract interface class UsageSource {
@@ -218,9 +219,8 @@ class UsageRepository extends ChangeNotifier {
     try {
       final quotas = quotasFromJson(jsonDecode(row['payload']! as String));
       _quotas[instance.id] = quotas;
-      _quotaObservedAt[instance.id] = DateTime.parse(
-        row['observed_at']! as String,
-      );
+      final observedAt = parseAbsoluteInstant(row['observed_at']);
+      if (observedAt != null) _quotaObservedAt[instance.id] = observedAt;
       _errors.remove(_stateKey(instance.id, 'quotas'));
       notifyListeners();
       return quotas;
@@ -247,10 +247,13 @@ class UsageRepository extends ChangeNotifier {
   Future<UsageSummary?> summary(String instanceId, UsagePeriod period) async {
     final row = await _readCache(instanceId, 'summary:${period.query}');
     if (row != null) {
-      _observedAt.putIfAbsent(
-        _stateKey(instanceId, 'summary:${period.query}'),
-        () => DateTime.parse(row['observed_at']!),
-      );
+      final observedAt = parseAbsoluteInstant(row['observed_at']);
+      if (observedAt != null) {
+        _observedAt.putIfAbsent(
+          _stateKey(instanceId, 'summary:${period.query}'),
+          () => observedAt,
+        );
+      }
     }
     return row == null
         ? null
@@ -585,8 +588,7 @@ class UsageRepository extends ChangeNotifier {
           'row_id': row.id,
           'seq': row.seq,
           'route_id': row.routeId,
-          'occurred_at':
-              row.time?.toIso8601String() ?? _clock().toIso8601String(),
+          'occurred_at': (row.time ?? _clock()).toUtc().toIso8601String(),
           'payload': jsonEncode(row.toJson()),
         }, conflictAlgorithm: ConflictAlgorithm.replace);
       }
@@ -668,7 +670,7 @@ class UsageRepository extends ChangeNotifier {
       'instance_id': instance.id,
       'data_key': key,
       'payload': payload,
-      'observed_at': _clock().toIso8601String(),
+      'observed_at': _clock().toUtc().toIso8601String(),
       'secret_version': instance.secretVersion,
     }, conflictAlgorithm: ConflictAlgorithm.replace);
   }
