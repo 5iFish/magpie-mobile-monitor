@@ -71,7 +71,7 @@ class _UsageBucketReadoutState extends State<UsageBucketReadout> {
     final range = point != null
         ? trend.pointRange(point)
         : day
-        ? trend.day
+        ? trend.selectedDayRange
         : period?.label ?? '当前周期';
     final names = {
       for (final group in trend.chartBy[split] ?? <UsageTrendGroup>[])

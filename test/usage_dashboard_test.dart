@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:magpie_monitor/main.dart';
@@ -56,6 +57,51 @@ void main() {
     await tester.pumpAndSettle();
   }
 
+  testWidgets('resume reads the new zone before refreshing both tabs', (
+    tester,
+  ) async {
+    const platform = MethodChannel('magpie.mobile/platform');
+    final messenger = tester.binding.defaultBinaryMessenger;
+    var zone = 'Asia/Shanghai';
+    messenger.setMockMethodCallHandler(platform, (call) async => zone);
+    addTearDown(() => messenger.setMockMethodCallHandler(platform, null));
+    await mount(tester, size: const Size(410, 2000));
+    await f.controller.updateTimeZone(zone);
+    await f.controller.setTrendFilters({'agent': 'a0'});
+    await tester.pumpAndSettle();
+    await tester.tapAt(tester.getCenter(plot));
+    await tester.pump();
+    final selected = tester.widget<UsageTrendPlot>(plot).selected;
+    expect(selected, isNotNull);
+    final previous = tester.widget<UsageTrendCard>(card).trend;
+    f.usage.requestedZones.clear();
+    f.usage.pending = Completer<void>();
+    final lifecycle = tester.binding.handleAppLifecycleStateChanged;
+    lifecycle(AppLifecycleState.inactive);
+    lifecycle(AppLifecycleState.hidden);
+    lifecycle(AppLifecycleState.paused);
+    zone = 'America/New_York';
+    lifecycle(AppLifecycleState.hidden);
+    lifecycle(AppLifecycleState.inactive);
+    lifecycle(AppLifecycleState.resumed);
+    await tester.pump();
+    expect(f.usage.requestedZones, [zone]);
+    expect(f.controller.trendFor(UsageTrendPeriod.today), isNull);
+    expect(plot, findsOneWidget);
+    expect(tester.widget<UsageTrendPlot>(plot).selected, selected);
+    expect(find.textContaining('以下暂为'), findsOneWidget);
+    f.usage.pending!.complete();
+    await tester.pumpAndSettle();
+    expect(tester.widget<UsageTrendCard>(card).trend, isNot(same(previous)));
+    expect(tester.widget<UsageTrendPlot>(plot).selected, selected);
+    await tab(tester, '用量');
+    expect(tester.widget<UsageTrendPlot>(plot).selected, selected);
+    expect(find.textContaining('统计口径 · 按网关周期'), findsOneWidget);
+    expect(f.controller.trendFilters, {'agent': 'a0'});
+    expect(f.usage.requestedZones, [zone]);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
   testWidgets(
     'one live chart keeps the same selections and reads across tabs',
     (tester) async {
@@ -105,7 +151,7 @@ void main() {
         expect(shown.chartStyle, UsageTrendChartStyle.line);
         expect(shown.filters, {'agent': 'a0'});
         expect(
-          find.text('${before.trend!.dayKey(point)} · 供应商费用'),
+          find.textContaining(before.trend!.pointRange(point)),
           findsOneWidget,
         );
         expect(find.text('费用（USD）'), findsOneWidget);

@@ -3,6 +3,7 @@ import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
 
+import '../usage/usage_time_zone.dart';
 import 'route_feed_parser.dart';
 
 @immutable
@@ -72,7 +73,7 @@ class RouteMonitorState {
     'recentRoutes': recentRoutes.map(_observedRouteJson).toList(),
     'activeCount': activeCount,
     'cursor': cursor,
-    'lastHealthyAt': lastHealthyAt?.toIso8601String(),
+    'lastHealthyAt': lastHealthyAt?.toUtc().toIso8601String(),
     'seenCursors': seenCursors.toList(),
   });
 
@@ -109,7 +110,7 @@ class RouteMonitorState {
           ? (decoded['activeCount'] as int).clamp(0, 1 << 31).toInt()
           : active.length,
       cursor: cursor,
-      lastHealthyAt: DateTime.tryParse(rawLastHealthyAt as String? ?? ''),
+      lastHealthyAt: parseAbsoluteInstant(rawLastHealthyAt),
       seenCursors: Set.unmodifiable(seen),
     );
   }
@@ -224,7 +225,7 @@ Map<String, Object?> _observedRouteJson(ObservedRoute route) => {
   'startedFromSnapshot': route.startedFromSnapshot,
   'observations': {
     for (final entry in route.observations.entries)
-      entry.key.toString(): entry.value.toIso8601String(),
+      entry.key.toString(): entry.value.toUtc().toIso8601String(),
   },
 };
 
@@ -254,7 +255,7 @@ List<ObservedRoute> _observedRoutes(Object? value) {
       for (final entry in rawObservations.entries) {
         final attempt = int.tryParse(entry.key);
         final time = entry.value is String
-            ? DateTime.tryParse(entry.value as String)
+            ? parseAbsoluteInstant(entry.value)
             : null;
         if (attempt != null && time != null) observations[attempt] = time;
       }
@@ -275,7 +276,7 @@ List<ObservedRoute> _observedRoutes(Object? value) {
 
 Map<String, Object?> _routeActivityJson(RouteActivity route) => {
   'id': route.id,
-  'time': route.time?.toIso8601String(),
+  'time': route.time?.toUtc().toIso8601String(),
   'agent': route.agent,
   'provider': route.provider,
   'model': route.model,

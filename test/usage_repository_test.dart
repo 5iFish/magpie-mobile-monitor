@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
@@ -51,6 +52,35 @@ void main() {
       );
       expect(summary!.allTokens, 1280000);
       expect(summary.cacheTokens, 130000);
+      final cache = await database.query(
+        'remote_cache',
+        columns: ['observed_at'],
+        where: 'instance_id = ? AND data_key = ?',
+        whereArgs: [instance.id, 'summary:today'],
+      );
+      expect(
+        DateTime.parse(cache.single['observed_at']! as String).isUtc,
+        isTrue,
+      );
+    },
+  );
+
+  test(
+    'legacy local cache observation time does not masquerade as an instant',
+    () async {
+      final instance = _instance();
+      await database.insert('remote_cache', {
+        'instance_id': instance.id,
+        'data_key': 'summary:today',
+        'payload': jsonEncode(_summary(input: 7).toJson()),
+        'observed_at': '2026-12-10T12:00:00',
+        'secret_version': instance.secretVersion,
+      });
+
+      final restored = await repository.summary(instance.id, UsagePeriod.today);
+
+      expect(restored?.input, 7);
+      expect(repository.observedAtFor(instance.id, 'summary:today'), isNull);
     },
   );
 

@@ -76,7 +76,9 @@ class MonitorController extends ChangeNotifier {
     _trends.clear();
     _trendLoading.clear();
     _trendErrors.clear();
-    if (_trendVisible) await refreshTrend(_homeTrendPeriod);
+    _trendObservedAt.clear();
+    _notify();
+    if (_foreground && _trendVisible) await refreshTrend(_homeTrendPeriod);
   }
 
   Future<void> setTrendFilters(Map<String, String> filters) {

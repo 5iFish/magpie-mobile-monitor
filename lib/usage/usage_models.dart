@@ -2,6 +2,8 @@ import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
 
+import 'usage_time_zone.dart';
+
 enum UsagePeriod {
   today('today', '今天'),
   sevenDays('7d', '近七天');
@@ -18,16 +20,18 @@ List<UsageLedgerRow> ledgerRowsForPeriod(
   required DateTime now,
   DateTime? periodStart,
 }) {
-  final localNow = now.toLocal();
-  final today = DateTime(localNow.year, localNow.month, localNow.day);
+  final localNow = now.toUtc().toLocal();
+  // 网关摘要给出的是绝对起点。缺失时才按手机日历回退，不能跨 DST 减 144 小时。
   final start =
-      periodStart?.toLocal() ??
-      (period == UsagePeriod.today
-          ? today
-          : today.subtract(const Duration(days: 6)));
+      periodStart ??
+      DateTime(
+        localNow.year,
+        localNow.month,
+        localNow.day - (period == UsagePeriod.today ? 0 : 6),
+      );
   return List.unmodifiable(
     rows.where((row) {
-      final time = row.time?.toLocal();
+      final time = row.time;
       return time != null && !time.isBefore(start) && !time.isAfter(localNow);
     }),
   );
@@ -55,9 +59,7 @@ class UsagePoint {
 
   factory UsagePoint.fromJson(Map<String, dynamic> json) => UsagePoint(
     label: json['label'] is String ? json['label'] as String : '',
-    time: json['time'] is String
-        ? DateTime.tryParse(json['time'] as String)
-        : null,
+    time: parseAbsoluteInstant(json['time']),
     input: _int(json['input']),
     output: _int(json['output']),
     cacheRead: _int(json['cache_read']),
@@ -99,9 +101,7 @@ class UsageSummary {
     final points = json['series'];
     return UsageSummary(
       period: json['period'] is String ? json['period'] as String : '',
-      since: json['since'] is String
-          ? DateTime.tryParse(json['since'] as String)
-          : null,
+      since: parseAbsoluteInstant(json['since']),
       calls: _int(json['calls']),
       input: _int(json['input']),
       output: _int(json['output']),
@@ -119,7 +119,7 @@ class UsageSummary {
 
   Map<String, Object?> toJson() => {
     'period': period,
-    'since': since?.toIso8601String(),
+    'since': since?.toUtc().toIso8601String(),
     'calls': calls,
     'input': input,
     'output': output,
@@ -131,7 +131,7 @@ class UsageSummary {
         .map(
           (point) => {
             'label': point.label,
-            'time': point.time?.toIso8601String(),
+            'time': point.time?.toUtc().toIso8601String(),
             'input': point.input,
             'output': point.output,
             'cache_read': point.cacheRead,
@@ -189,7 +189,7 @@ class UsageLedgerRow {
       id: id is String ? id : '',
       seq: _int(json['seq']),
       routeId: routeId > 0 ? routeId : null,
-      time: json['t'] is String ? DateTime.tryParse(json['t'] as String) : null,
+      time: parseAbsoluteInstant(json['t']),
       agent: json['agent'] is String ? json['agent'] as String : '',
       provider: json['provider'] is String ? json['provider'] as String : '',
       model: json['model'] is String ? json['model'] as String : '',
@@ -211,7 +211,7 @@ class UsageLedgerRow {
     'id': id,
     'seq': seq,
     'route_id': routeId,
-    't': time?.toIso8601String(),
+    't': time?.toUtc().toIso8601String(),
     'agent': agent,
     'provider': provider,
     'model': model,
@@ -329,11 +329,11 @@ class QuotaWindow {
     'lane': lane,
     'used': usedPercent,
     'remaining': remainingPercent,
-    'resetsAt': resetAt?.toIso8601String(),
+    'resetsAt': resetAt?.toUtc().toIso8601String(),
     'unlimited': unlimited,
     'text': textOnly,
     'display': display,
-    'notReadSince': notReadSince?.toIso8601String(),
+    'notReadSince': notReadSince?.toUtc().toIso8601String(),
     'pool': safeQuotaPool(pool),
     'aside': aside,
   };
@@ -349,13 +349,13 @@ class QuotaWindow {
         ? _nullableDouble(json['remaining'])
         : null,
     resetAt: json['resetsAt'] is String
-        ? DateTime.tryParse(json['resetsAt'] as String)
+        ? parseAbsoluteInstant(json['resetsAt'])
         : null,
     unlimited: json['unlimited'] is bool ? json['unlimited'] as bool : false,
     textOnly: json['text'] is bool ? json['text'] as bool : false,
     display: json['display'] is String ? json['display'] as String : null,
     notReadSince: json['notReadSince'] is String
-        ? DateTime.tryParse(json['notReadSince'] as String)
+        ? parseAbsoluteInstant(json['notReadSince'])
         : null,
     pool: safeQuotaPool(json['pool']),
     aside: json['aside'] is bool ? json['aside'] as bool : false,
@@ -395,8 +395,8 @@ class ProviderQuota {
     'from': from,
     'plan': plan,
     'kind': kind,
-    'asOf': asOf?.toIso8601String(),
-    'readAt': readAt?.toIso8601String(),
+    'asOf': asOf?.toUtc().toIso8601String(),
+    'readAt': readAt?.toUtc().toIso8601String(),
     'error': error,
     'windows': windows.map((window) => window.toJson()).toList(),
   };
@@ -413,11 +413,9 @@ class ProviderQuota {
       from: json['from'] as String? ?? '',
       plan: json['plan'] is String ? json['plan'] as String : null,
       kind: json['kind'] is String ? json['kind'] as String : '',
-      asOf: json['asOf'] is String
-          ? DateTime.tryParse(json['asOf'] as String)
-          : null,
+      asOf: json['asOf'] is String ? parseAbsoluteInstant(json['asOf']) : null,
       readAt: json['readAt'] is String
-          ? DateTime.tryParse(json['readAt'] as String)
+          ? parseAbsoluteInstant(json['readAt'])
           : null,
       error: json['error'] is String ? json['error'] as String : null,
       windows: windows is List

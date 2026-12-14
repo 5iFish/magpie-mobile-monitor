@@ -1,4 +1,14 @@
+import 'package:magpie_monitor/usage/usage_time_zone.dart';
 import 'package:magpie_monitor/usage/usage_trend.dart';
+
+// 固定离线测试的手机时区，不依赖开发机或 CI 的系统设置。
+UsageLocalTime shanghaiTime(DateTime instant) {
+  const offset = Duration(hours: 8);
+  return UsageLocalTime(instant.add(offset), offset);
+}
+
+UsageTrend shanghaiTrend(Map<String, dynamic> json) =>
+    UsageTrend.fromJson(json, local: shanghaiTime);
 
 /// 仅用于测试入口的模拟网关响应。所有维度来自同一组虚构已结束请求。
 Map<String, dynamic> usageTrendFixture(

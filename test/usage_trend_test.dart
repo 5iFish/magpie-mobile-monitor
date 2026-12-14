@@ -2,18 +2,60 @@ import 'dart:math' as math;
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:magpie_monitor/usage/usage_time_zone.dart';
 import 'package:magpie_monitor/usage/usage_trend.dart';
 import 'package:magpie_monitor/usage/usage_trend_card.dart';
 import 'package:magpie_monitor/usage/usage_trend_plot.dart';
 
 import 'support/usage_trend_fixture.dart';
 
+// New York 的 2026 年两个切换时刻。检查每个时间戳使用各自的偏移。
+UsageLocalTime newYorkTime(DateTime instant) {
+  final summer =
+      !instant.isBefore(DateTime.utc(2026, 3, 8, 7)) &&
+      instant.isBefore(DateTime.utc(2026, 11, 1, 6));
+  final offset = Duration(hours: summer ? -4 : -5);
+  return UsageLocalTime(instant.add(offset), offset);
+}
+
 void main() {
+  test(
+    'stock UTC times are displayed in the device zone, not the wire label',
+    () {
+      final trend = UsageTrend.fromJson({
+        'period': 'today',
+        'bucket': 'hour',
+        'series': [
+          {'time': '2026-12-13T16:00:00Z', 'label': '16', 'by': {}},
+          {'time': '2026-12-13T17:00:00Z', 'label': '17', 'by': {}},
+        ],
+        'by': {},
+      }, local: shanghaiTime);
+      final point = trend.series.first;
+      final local = DateTime.utc(
+        2026,
+        12,
+        13,
+        16,
+      ).add(const Duration(hours: 8)).toIso8601String();
+      expect(trend.tick(point), local.substring(11, 16));
+      expect(trend.pointStamp(point).date, local.substring(0, 10));
+      expect(
+        trend.rangeLabel,
+        contains(local.substring(0, 16).replaceFirst('T', ' ')),
+      );
+      expect(trend.zoneLabel, contains('手机时间'));
+      expect(trend.zoneLabel, contains('网关'));
+      expect(trend.dayKey(point), '2026-12-13');
+      expect(UsageTrendInstant.parse('2026-12-13T16:00:00'), isNull);
+    },
+  );
+
   test(
     'four ranges preserve server boundaries, day start and rolling minutes',
     () {
       for (final period in UsageTrendPeriod.values) {
-        final trend = UsageTrend.fromJson(usageTrendFixture(period));
+        final trend = shanghaiTrend(usageTrendFixture(period));
         expect(trend.period, period.query);
         expect(trend.zone, 'Asia/Shanghai');
         expect(trend.dayStart, 4);
@@ -46,7 +88,7 @@ void main() {
           );
           expect(trend.pointRange(trend.series.last), '2026-12-13 16:30:45');
         } else {
-          expect(trend.series.first.instant!.clock(4).hour, 4);
+          expect(trend.pointStamp(trend.series.first).time, '04:00');
         }
       }
     },
@@ -67,15 +109,98 @@ void main() {
           {'time': '2026-11-01T01:00:00-04:00', 'label': '01', 'by': {}},
         ],
         'by': {},
-      });
+      }, local: newYorkTime);
       expect(
         trend.series.last.time!.difference(trend.series.first.time!),
         const Duration(hours: 1),
       );
       expect(trend.until!.difference(trend.since!), const Duration(hours: 4));
-      expect(trend.tick(trend.series.first), '01:00');
-      expect(trend.tick(trend.series.last), '01:00');
+      expect(trend.tick(trend.series.first), '01:00 UTC-4');
+      expect(trend.tick(trend.series.last), '01:00 UTC-5');
       expect(trend.pointRange(trend.series.first), '01:00 UTC-4–01:00 UTC-5');
+    },
+  );
+
+  test(
+    'midnight changes the displayed date without changing keys or totals',
+    () {
+      final trend = shanghaiTrend({
+        'period': 'today',
+        'bucket': 'hour',
+        'input': 31,
+        'series': [
+          {'time': '2026-12-13T15:00:00Z', 'label': '15', 'input': 10},
+          {'time': '2026-12-13T16:00:00Z', 'label': '16', 'input': 21},
+          {'time': '2026-12-13T17:00:00Z', 'label': '17', 'input': 0},
+        ],
+        'by': {},
+      });
+      expect(trend.series.map(trend.tick), [
+        '2026-12-13 23:00',
+        '2026-12-14 00:00',
+        '01:00',
+      ]);
+      expect(trend.pointLabel(trend.series[1]), '2026-12-14 00:00 UTC+8');
+      expect(
+        trend.pointRange(trend.series.first),
+        contains('2026-12-13 23:00'),
+      );
+      expect(
+        trend.pointRange(trend.series.first),
+        contains('2026-12-14 00:00'),
+      );
+      expect(trend.pointRange(trend.series[1]), contains('2026-12-14 00:00'));
+      expect(trend.pointRange(trend.series[1]), contains('01:00'));
+      expect(trend.dayKey(trend.series[1]), '2026-12-13');
+      expect(trend.series.map((p) => p.input), [10, 21, 0]);
+      expect(trend.total.input, 31);
+    },
+  );
+
+  test('a spring transition uses two historical offsets on a UTC response', () {
+    final trend = UsageTrend.fromJson({
+      'period': 'today',
+      'bucket': 'hour',
+      'since': '2026-03-08T06:00:00Z',
+      'until': '2026-03-08T07:15:00Z',
+      'series': [
+        {'time': '2026-03-08T06:00:00Z', 'label': '06'},
+        {'time': '2026-03-08T07:00:00Z', 'label': '07'},
+        {'time': '2026-03-08T08:00:00Z', 'label': '08'},
+      ],
+      'by': {},
+    }, local: newYorkTime);
+    expect(trend.rangeLabel, contains('01:00:00 UTC-5'));
+    expect(trend.rangeLabel, contains('03:15:00 UTC-4'));
+    expect(trend.startedCount, 2);
+    expect(trend.pointRange(trend.series.first), contains('01:00 UTC-5'));
+    expect(trend.pointRange(trend.series.first), contains('03:00 UTC-4'));
+    expect(trend.pointRange(trend.series[1]), contains('03:00'));
+  });
+
+  test(
+    'a zone switch reprojects cached instants and preserves the gateway day',
+    () {
+      var local = shanghaiTime;
+      final trend = UsageTrend.fromJson({
+        'period': '7d',
+        'bucket': 'day',
+        'day': '2026-11-01',
+        'series': [
+          {'time': '2026-11-01T00:00:00Z', 'label': 'Nov 1'},
+          {'time': '2026-11-02T00:00:00Z', 'label': 'Nov 2'},
+        ],
+        'by': {},
+      }, local: (utc) => local(utc));
+      final point = trend.series.first;
+      expect(trend.tick(point), '11/1');
+      expect(trend.selectedDayRange, contains('2026-11-01 08:00'));
+      expect(trend.selectedDayRange, contains('2026-11-02 08:00'));
+      local = newYorkTime;
+      expect(trend.tick(point), '10/31');
+      expect(trend.selectedDayRange, contains('2026-10-31 20:00 UTC-4'));
+      expect(trend.dayKey(point), '2026-11-01');
+      expect(trend.pointRange(trend.series.last), contains('2026-11-01 19:00'));
     },
   );
 
@@ -89,7 +214,7 @@ void main() {
         {'time': '2026-12-13T08:00:00Z', 'by': {}},
       ],
       'by': {},
-    });
+    }, local: (utc) => UsageLocalTime(utc, Duration.zero));
     final geo = UsagePlotGeometry(trend, 400);
     expect(trend.series.length, 3);
     expect(geo.follows(1), isTrue);
@@ -102,6 +227,9 @@ void main() {
 
   test('invalid and duplicated timestamp responses fail explicitly', () {
     for (final series in [
+      [
+        {'time': '2026-12-13T08:00:00', 'by': {}},
+      ],
       [
         {'time': 'invalid', 'by': {}},
       ],
@@ -266,9 +394,8 @@ void main() {
   test(
     'series identity survives sorting, filtering and adding many more entities',
     () {
-      final groups = UsageTrend.fromJson(
-        usageTrendFixture(UsageTrendPeriod.today),
-      ).by['model']!;
+      final groups = shanghaiTrend(usageTrendFixture(UsageTrendPeriod.today))
+          .by['model']!;
       final registry = UsageSeriesRegistry();
       final before = registry.register(UsageTrendSplit.model, groups);
       expect(before.values.where((s) => s >= 0).length, 3);
@@ -279,7 +406,7 @@ void main() {
       for (final group in groups) {
         expect(after[group.id], before[group.id]);
       }
-      final more = UsageTrend.fromJson(
+      final more = shanghaiTrend(
         usageTrendFixture(UsageTrendPeriod.today, modelCount: 30),
       ).by['model']!;
       final latest = registry.register(UsageTrendSplit.model, more);
@@ -330,7 +457,7 @@ void main() {
   test(
     'daily drill-down keeps chartBy and entire timeline separate from totals',
     () {
-      final trend = UsageTrend.fromJson(
+      final trend = shanghaiTrend(
         usageTrendFixture(
           UsageTrendPeriod.sevenDays,
           filters: {'day': '2026-12-10'},
@@ -383,7 +510,7 @@ void main() {
   });
 
   test('stock magpie response without zone/since/until renders clean offset range and bucket labels', () {
-    final today = UsageTrend.fromJson({
+    final today = shanghaiTrend({
       'period': 'today',
       'bucket': 'hour',
       'calls': 12,
@@ -399,14 +526,14 @@ void main() {
       'by': {},
     });
     expect(today.hasBounds, isFalse);
-    expect(today.zoneLabel, isEmpty);
-    expect(today.rangeLabel, '统计范围 2026-12-13 00:00 — 23:00（UTC+8）');
+    expect(today.zoneLabel, '手机时间（UTC+8） · 按网关日统计');
+    expect(today.rangeLabel, contains('截止时间未提供'));
     expect(today.rangeLabel, isNot(contains('旧网关')));
     expect(today.pointLabel(today.series[1]), '2026-12-13 01:00 UTC+8');
     expect(today.pointLabel(today.series[1]), isNot(contains('未提供')));
     expect(today.tick(today.series[1]), '01:00');
 
-    final shifted = UsageTrend.fromJson({
+    final shifted = shanghaiTrend({
       'period': 'today',
       'bucket': 'hour',
       'calls': 4,
@@ -420,14 +547,11 @@ void main() {
       ],
       'by': {},
     });
-    expect(shifted.zoneLabel, 'UTC+8 · 日界线 04:00');
-    expect(
-      shifted.rangeLabel,
-      '统计范围 2026-12-13 04:00 — 2026-12-14 03:00（UTC+8）',
-    );
+    expect(shifted.zoneLabel, today.zoneLabel);
+    expect(shifted.rangeLabel, contains('截止时间未提供'));
     expect(shifted.pointLabel(shifted.series.first), '2026-12-13 04:00 UTC+8');
 
-    final rolling = UsageTrend.fromJson({
+    final rolling = shanghaiTrend({
       'period': 'last:24h',
       'bucket': 'hour',
       'calls': 5,
@@ -441,14 +565,16 @@ void main() {
       ],
       'by': {},
     });
-    expect(rolling.zoneLabel, isEmpty);
+    expect(rolling.zoneLabel, '手机时间（UTC+8） · 网关滚动统计');
+    expect(rolling.rangeLabel, contains('起点未提供'));
+    expect(rolling.rangeLabel, contains('首个网关时段 2026-12-12 14:15:30'));
+    expect(rolling.rangeLabel, contains('截止时间未提供'));
     expect(
-      rolling.rangeLabel,
-      '滚动 24 小时 2026-12-12 06:15 — 2026-12-13 06:15（UTC）',
+      rolling.pointLabel(rolling.series.first),
+      '2026-12-12 14:15:30 UTC+8',
     );
-    expect(rolling.pointLabel(rolling.series.first), '2026-12-12 06:15:30 UTC');
 
-    final week = UsageTrend.fromJson({
+    final week = shanghaiTrend({
       'period': '7d',
       'bucket': 'day',
       'calls': 9,
@@ -462,9 +588,9 @@ void main() {
       ],
       'by': {},
     });
-    expect(week.zoneLabel, isEmpty);
-    expect(week.rangeLabel, '统计范围 2026-12-07 — 2026-12-13（UTC+8）');
+    expect(week.zoneLabel, today.zoneLabel);
+    expect(week.rangeLabel, contains('截止时间未提供'));
     expect(week.tick(week.series.first), '12/7');
-    expect(week.pointLabel(week.series.first), '2026-12-07 UTC+8');
+    expect(week.pointLabel(week.series.first), '2026-12-07 00:00 UTC+8');
   });
 }

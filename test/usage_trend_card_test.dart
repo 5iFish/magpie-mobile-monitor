@@ -5,7 +5,9 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:magpie_monitor/app_theme.dart';
 import 'package:magpie_monitor/usage/usage_bucket_readout.dart';
+import 'package:magpie_monitor/usage/usage_models.dart';
 import 'package:magpie_monitor/usage/usage_repository.dart';
+import 'package:magpie_monitor/usage/token_format.dart';
 import 'package:magpie_monitor/usage/usage_trend.dart';
 import 'package:magpie_monitor/usage/usage_trend_card.dart';
 import 'package:magpie_monitor/usage/usage_trend_plot.dart';
@@ -58,7 +60,7 @@ void main() {
               children: [
                 StatefulBuilder(
                   builder: (context, update) => UsageTrendCard(
-                    trend: UsageTrend.fromJson(
+                    trend: shanghaiTrend(
                       usageTrendFixture(period, filters: filters),
                     ),
                     period: period,
@@ -82,7 +84,7 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
-      expect(find.textContaining('日界线 04:00'), findsOneWidget);
+      expect(find.textContaining('手机时间'), findsOneWidget);
       expect(find.textContaining('2026-12-13 04:00:00'), findsOneWidget);
       expect(find.textContaining('2026-12-13 16:30:45'), findsOneWidget);
 
@@ -128,9 +130,7 @@ void main() {
     'selected hour aligns exact readings and uses only legend colors',
     (tester) async {
       viewport(tester);
-      final trend = UsageTrend.fromJson(
-        usageTrendFixture(UsageTrendPeriod.today),
-      );
+      final trend = shanghaiTrend(usageTrendFixture(UsageTrendPeriod.today));
       await _pump(tester, trend: trend);
       final plot = find.byType(UsageTrendPlot);
       Finder cell(String label) =>
@@ -208,9 +208,7 @@ void main() {
       '${style.name} taps toggle, dragging tracks, return resets the scope',
       (tester) async {
         viewport(tester);
-        final trend = UsageTrend.fromJson(
-          usageTrendFixture(UsageTrendPeriod.today),
-        );
+        final trend = shanghaiTrend(usageTrendFixture(UsageTrendPeriod.today));
         await _pump(tester, trend: trend, style: style);
         final plot = find.byType(UsageTrendPlot);
         int? selection() => tester.widget<UsageTrendPlot>(plot).selected;
@@ -254,7 +252,7 @@ void main() {
       final plot = find.byType(UsageTrendPlot);
       Future<void> refresh() => _pump(
         tester,
-        trend: UsageTrend.fromJson(data),
+        trend: shanghaiTrend(data),
         period: period,
         filters: Map.of({'agent': 'a0'}),
       );
@@ -283,7 +281,7 @@ void main() {
       var filters = {'agent': 'a0'};
       Future<void> refresh() => _pump(
         tester,
-        trend: UsageTrend.fromJson(usageTrendFixture(period, filters: filters)),
+        trend: shanghaiTrend(usageTrendFixture(period, filters: filters)),
         period: period,
         filters: filters,
         onFiltersChanged: (next) => filters = next,
@@ -293,7 +291,7 @@ void main() {
       final periodReading = tester.widget<Text>(kpi).data;
       await tester.tapAt(pointAt(tester, 2));
       await tester.pump();
-      expect(find.text('2026-12-09 · 模型用量'), findsOneWidget);
+      expect(find.textContaining('2026-12-09 04:00'), findsOneWidget);
       expect(find.textContaining('占本周期'), findsOneWidget);
       await tester.tap(find.text('查看当天完整统计'));
       await tester.pumpAndSettle();
@@ -301,7 +299,7 @@ void main() {
       await refresh();
       expect(readout, findsOneWidget);
       expect(tester.widget<Text>(kpi).data, periodReading);
-      expect(find.text('2026-12-09 · 模型用量'), findsOneWidget);
+      expect(find.textContaining('2026-12-09 04:00'), findsOneWidget);
       expect(find.text('查看当天完整统计'), findsNothing);
       await tester.tap(
         find
@@ -312,7 +310,7 @@ void main() {
       expect(find.text('输入：'), findsOneWidget);
       await tester.tapAt(pointAt(tester, 3));
       await tester.pump();
-      expect(find.text('2026-12-10 · 模型用量'), findsOneWidget);
+      expect(find.textContaining('2026-12-10 04:00'), findsOneWidget);
       expect(find.text('输入：'), findsNothing);
       await tester.tap(find.text('返回本周期'));
       await tester.pump();
@@ -331,7 +329,7 @@ void main() {
     var filters = <String, String>{'agent': 'a0'};
     Future<void> refresh() => _pump(
       tester,
-      trend: UsageTrend.fromJson(usageTrendFixture(period, filters: filters)),
+      trend: shanghaiTrend(usageTrendFixture(period, filters: filters)),
       period: period,
       filters: filters,
       onFiltersChanged: (next) => filters = next,
@@ -339,7 +337,7 @@ void main() {
     await refresh();
     await tester.tapAt(pointAt(tester, 3));
     await tester.pumpAndSettle();
-    expect(find.text('2026-12-10 · 模型用量'), findsOneWidget);
+    expect(find.textContaining('2026-12-10 04:00'), findsOneWidget);
     await tester.tap(find.text('查看当天完整统计'));
     await tester.pumpAndSettle();
     await refresh();
@@ -363,7 +361,7 @@ void main() {
       viewport(tester);
       final data = usageTrendFixture(UsageTrendPeriod.today);
       data['unpriced'] = 4;
-      final trend = UsageTrend.fromJson(data);
+      final trend = shanghaiTrend(data);
       final kpi = find.byKey(const ValueKey('usage-period-value'));
       final plot = find.byType(UsageTrendPlot);
       await _pump(tester, trend: trend);
@@ -409,7 +407,7 @@ void main() {
       var filters = {'agent': 'a0'};
       Future<void> refresh() => _pump(
         tester,
-        trend: UsageTrend.fromJson(data),
+        trend: shanghaiTrend(data),
         filters: filters,
         split: UsageTrendSplit.modelAt,
         onFiltersChanged: (next) => filters = next,
@@ -458,7 +456,7 @@ void main() {
       data['tokens'] = 2000000;
       data['series'][10]['tokens'] = 200000;
       data['series'][9]['by'].remove('model');
-      await _pump(tester, trend: UsageTrend.fromJson(data));
+      await _pump(tester, trend: shanghaiTrend(data));
       await tester.tapAt(pointAt(tester, 10));
       await tester.pump();
       expect(find.text('200,000 Token · 占今日 10.0%'), findsOneWidget);
@@ -479,14 +477,14 @@ void main() {
     (tester) async {
       viewport(tester, const Size(410, 3000));
       final data = usageTrendFixture(UsageTrendPeriod.today, modelCount: 26);
-      await _pump(tester, trend: UsageTrend.fromJson(data));
+      await _pump(tester, trend: shanghaiTrend(data));
       expect(find.byType(SelectableText), findsNWidgets(3));
       for (final count in [13, 23]) {
         await tester.tap(find.text('再显示 10 项'));
         await tester.pumpAndSettle();
         expect(find.byType(SelectableText), findsNWidgets(count));
       }
-      await _pump(tester, trend: UsageTrend.fromJson(data));
+      await _pump(tester, trend: shanghaiTrend(data));
       expect(find.byType(SelectableText), findsNWidgets(23));
       await tester.tap(find.text('展开其余 3 项'));
       await tester.pumpAndSettle();
@@ -503,9 +501,7 @@ void main() {
       viewport(tester, const Size(320, 1500));
       tester.platformDispatcher.textScaleFactorTestValue = 2;
       addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
-      final trend = UsageTrend.fromJson(
-        usageTrendFixture(UsageTrendPeriod.today),
-      );
+      final trend = shanghaiTrend(usageTrendFixture(UsageTrendPeriod.today));
       for (final metric in [
         UsageTrendMetric.cost,
         UsageTrendMetric.calls,
@@ -541,9 +537,7 @@ void main() {
     tester,
   ) async {
     viewport(tester);
-    final trend = UsageTrend.fromJson(
-      usageTrendFixture(UsageTrendPeriod.today),
-    );
+    final trend = shanghaiTrend(usageTrendFixture(UsageTrendPeriod.today));
     await _pump(tester, trend: trend);
     await tester.tapAt(pointAt(tester, 10));
     await tester.pumpAndSettle();
@@ -573,7 +567,7 @@ void main() {
         'floor_ms': 1000,
         'floor_out': 99999,
       });
-      final trend = UsageTrend.fromJson(data);
+      final trend = shanghaiTrend(data);
       await _pump(tester, trend: trend, metric: UsageTrendMetric.speed);
       expect(find.text('≥99999.0'), findsOneWidget);
       expect(find.text('占比'), findsNothing);
@@ -591,7 +585,7 @@ void main() {
       const period = UsageTrendPeriod.sevenDays;
       await _pump(
         tester,
-        trend: UsageTrend.fromJson(usageTrendFixture(period)),
+        trend: shanghaiTrend(usageTrendFixture(period)),
         period: period,
         split: UsageTrendSplit.provider,
         metric: UsageTrendMetric.cost,
@@ -614,7 +608,7 @@ void main() {
     (tester) async {
       viewport(tester);
       final data = usageTrendFixture(UsageTrendPeriod.today);
-      await _pump(tester, trend: UsageTrend.fromJson(data));
+      await _pump(tester, trend: shanghaiTrend(data));
       await tester.tapAt(pointAt(tester, 10));
       await tester.pumpAndSettle();
       final reading = find.text('25,828');
@@ -634,11 +628,11 @@ void main() {
       editor.copySelection(SelectionChangedCause.keyboard);
       await tester.pump();
       expect(copied, '25,828');
-      await _pump(tester, trend: UsageTrend.fromJson(data), loading: true);
+      await _pump(tester, trend: shanghaiTrend(data), loading: true);
       expect(tester.getRect(reading), before);
       data['series'][10]['by']['model']['model-4']['tokens'] = 25829;
       data['series'][10]['tokens'] = 113715;
-      await _pump(tester, trend: UsageTrend.fromJson(data));
+      await _pump(tester, trend: shanghaiTrend(data));
       expect(tester.getRect(find.text('25,829')), before);
       expect(find.textContaining('113,715 Token'), findsOneWidget);
       expect(find.textContaining('14:00–15:00'), findsOneWidget);
@@ -650,7 +644,7 @@ void main() {
     (tester) async {
       viewport(tester);
       const period = UsageTrendPeriod.last24Hours;
-      final trend = UsageTrend.fromJson(usageTrendFixture(period));
+      final trend = shanghaiTrend(usageTrendFixture(period));
       await _pump(
         tester,
         trend: trend,
@@ -675,7 +669,7 @@ void main() {
       viewport(tester);
       final data = usageTrendFixture(UsageTrendPeriod.today);
       data['series'][0]['by']['model']['model-1'].remove('timed');
-      final trend = UsageTrend.fromJson(data);
+      final trend = shanghaiTrend(data);
       await _pump(tester, trend: trend, metric: UsageTrendMetric.ttft);
       await openTimes(tester);
       await tester.tap(find.text(trend.pointLabel(trend.series.first)));
@@ -704,7 +698,7 @@ void main() {
       tester.platformDispatcher.textScaleFactorTestValue = 2;
       addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
       const period = UsageTrendPeriod.sevenDays;
-      final trend = UsageTrend.fromJson(usageTrendFixture(period));
+      final trend = shanghaiTrend(usageTrendFixture(period));
       await _pump(
         tester,
         trend: trend,
@@ -716,7 +710,7 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tapAt(tester.getCenter(plot));
       await tester.pumpAndSettle();
-      expect(find.textContaining('Asia/Shanghai'), findsOneWidget);
+      expect(find.textContaining('手机时间'), findsOneWidget);
       expect(find.textContaining('整体读数'), findsOneWidget);
       expect(find.textContaining('Token/s'), findsWidgets);
       expect(find.text('占比'), findsNothing);
@@ -735,7 +729,7 @@ void main() {
       data['by']['model'].first['name'] = name;
       data['series'][0]['tokens'] = 1234567890123;
       data['series'][0]['by']['model']['model-0']['tokens'] = 1234567000000;
-      final trend = UsageTrend.fromJson(data);
+      final trend = shanghaiTrend(data);
       await _pump(tester, trend: trend, brightness: Brightness.dark);
       final plot = find.byType(UsageTrendPlot);
       await tester.ensureVisible(plot);
@@ -761,7 +755,7 @@ void main() {
       expect(values, findsNWidgets(25));
       await _pump(
         tester,
-        trend: UsageTrend.fromJson(data),
+        trend: shanghaiTrend(data),
         brightness: Brightness.dark,
         loading: true,
       );
@@ -782,7 +776,7 @@ void main() {
         await _pump(
           tester,
           brightness: brightness,
-          trend: UsageTrend.fromJson(usageTrendFixture(UsageTrendPeriod.today)),
+          trend: shanghaiTrend(usageTrendFixture(UsageTrendPeriod.today)),
         );
         expect(find.byKey(const ValueKey('usage-trend-plot')), findsOneWidget);
         expect(find.text('今天 · 模型用量'), findsOneWidget);
@@ -813,7 +807,7 @@ void main() {
     const name = 'Qwen Coder Extended Context Model 2026-12-13 Long Name';
     final data = usageTrendFixture(UsageTrendPeriod.today);
     ((data['by']['model'] as List).last as Map)['name'] = name;
-    await _pump(tester, trend: UsageTrend.fromJson(data));
+    await _pump(tester, trend: shanghaiTrend(data));
     expect(find.byType(FilterChip), findsNothing);
     expect(find.byType(ChoiceChip), findsNWidgets(4));
     expect(find.textContaining('隐藏系列'), findsNothing);
@@ -857,14 +851,14 @@ void main() {
     expect(find.text('重试'), findsOneWidget);
     await _pump(
       tester,
-      trend: UsageTrend.fromJson(
+      trend: shanghaiTrend(
         usageTrendFixture(UsageTrendPeriod.today, empty: true),
       ),
     );
     expect(find.text('当前周期没有已记录请求'), findsOneWidget);
     await _pump(
       tester,
-      trend: UsageTrend.fromJson(
+      trend: shanghaiTrend(
         usageTrendFixture(UsageTrendPeriod.today, timed: false),
       ),
       metric: UsageTrendMetric.speed,
@@ -873,12 +867,24 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets('summary fallback uses device local date and time', (
+    tester,
+  ) async {
+    final summary = UsageSummary.fromJson({
+      'period': 'today',
+      'since': '2026-12-13T16:00:00Z',
+      'input': 17,
+    });
+    await _pump(tester, trend: null, summary: summary, loading: true);
+    final local = formatLocalTimestamp(summary.since!);
+    expect(find.textContaining('网关摘要起点（手机时间）$local；截止时间未提供'), findsOneWidget);
+    expect(find.textContaining('T16:00:00'), findsNothing);
+  });
+
   testWidgets(
     'keeps old frame dimmed and explicitly names its range during loading',
     (tester) async {
-      final old = UsageTrend.fromJson(
-        usageTrendFixture(UsageTrendPeriod.today),
-      );
+      final old = shanghaiTrend(usageTrendFixture(UsageTrendPeriod.today));
       await _pump(tester, trend: old);
       await _pump(
         tester,
@@ -919,13 +925,13 @@ void main() {
           .toList();
       stock['series'] = series;
 
-      await _pump(tester, trend: UsageTrend.fromJson(stock));
+      await _pump(tester, trend: shanghaiTrend(stock));
       await tester.pumpAndSettle();
 
       expect(find.textContaining('网关时区未知'), findsNothing);
       expect(find.textContaining('旧网关未提供时区和边界'), findsNothing);
       expect(find.textContaining('网关时区未提供'), findsNothing);
-      expect(find.text('统计范围 2026-12-13 00:00 — 23:00（UTC+8）'), findsOneWidget);
+      expect(find.textContaining('截止时间未提供'), findsOneWidget);
 
       final plot = find.byKey(const ValueKey('usage-trend-plot'));
       await tester.tapAt(tester.getCenter(plot));
@@ -945,6 +951,7 @@ void main() {
 Future<void> _pump(
   WidgetTester tester, {
   required UsageTrend? trend,
+  UsageSummary? summary,
   Brightness brightness = Brightness.light,
   UsageTrendPeriod period = UsageTrendPeriod.today,
   UsageTrendMetric metric = UsageTrendMetric.tokens,
@@ -963,6 +970,7 @@ Future<void> _pump(
           padding: const EdgeInsets.all(12),
           children: [
             UsageTrendCard(
+              summaryFallback: summary,
               trend: trend,
               period: period,
               split: split,

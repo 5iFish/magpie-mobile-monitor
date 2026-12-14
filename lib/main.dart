@@ -311,6 +311,7 @@ class _MagpieHomeState extends State<MagpieHome> with WidgetsBindingObserver {
   bool _publishing = false;
   bool _dirty = false;
   bool _showLedger = false;
+  int _lifecycleRevision = 0;
   final _ledgerKey = GlobalKey();
   bool get _trendVisible =>
       _destination == 2 ||
@@ -444,23 +445,31 @@ class _MagpieHomeState extends State<MagpieHome> with WidgetsBindingObserver {
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     final foreground = state == AppLifecycleState.resumed;
-    widget.controller.setForeground(foreground);
     if (foreground) {
-      unawaited(
-        readDeviceTimeZone().then((zone) async {
-          if (mounted) await widget.controller.updateTimeZone(zone);
-        }),
-      );
+      final revision = ++_lifecycleRevision;
+      unawaited(_resumeWithDeviceTimeZone(revision));
       unawaited(_bridge.setAppForeground(true));
       unawaited(_takeWidgetLink());
       _writeWidgetSnapshot();
-    } else if (state == AppLifecycleState.paused) {
-      unawaited(
-        _writeWidgetSnapshot().whenComplete(
-          () => _bridge.setAppForeground(false),
-        ),
-      );
+    } else {
+      _lifecycleRevision++;
+      widget.controller.setForeground(false);
+      if (state == AppLifecycleState.paused) {
+        unawaited(
+          _writeWidgetSnapshot().whenComplete(
+            () => _bridge.setAppForeground(false),
+          ),
+        );
+      }
     }
+  }
+
+  Future<void> _resumeWithDeviceTimeZone(int revision) async {
+    final zone = await readDeviceTimeZone();
+    if (!mounted || revision != _lifecycleRevision) return;
+    await widget.controller.updateTimeZone(zone);
+    if (!mounted || revision != _lifecycleRevision) return;
+    widget.controller.setForeground(true);
   }
 
   @override
