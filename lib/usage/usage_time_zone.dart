@@ -52,3 +52,41 @@ class UsageLocalTime {
 }
 
 String _two(int value) => value.toString().padLeft(2, '0');
+
+/// 手机日历的今日起点。先试当前偏移，若午夜与当前偏移不同（如 DST
+/// 切换日），在绝对时间轴上找当地日期开始的第一分钟，包含重复的午夜。
+DateTime usageDayStart(
+  DateTime instant, {
+  UsageLocalTime Function(DateTime) local = UsageLocalTime.device,
+}) {
+  final now = instant.toUtc();
+  final here = local(now);
+  final date = here.clock;
+  final guess = DateTime.utc(
+    date.year,
+    date.month,
+    date.day,
+  ).subtract(here.offset);
+  const minute = Duration(minutes: 1);
+  bool today(DateTime t) {
+    final d = local(t).clock;
+    return d.year == date.year && d.month == date.month && d.day == date.day;
+  }
+
+  if (today(guess) && !today(guess.subtract(minute))) return guess;
+  var hi = now.millisecondsSinceEpoch ~/ Duration.millisecondsPerMinute;
+  var lo = hi - 36 * 60;
+  DateTime at(int m) => DateTime.fromMillisecondsSinceEpoch(
+    m * Duration.millisecondsPerMinute,
+    isUtc: true,
+  );
+  while (lo + 1 < hi) {
+    final mid = (lo + hi) ~/ 2;
+    if (today(at(mid))) {
+      hi = mid;
+    } else {
+      lo = mid;
+    }
+  }
+  return at(hi);
+}

@@ -495,6 +495,7 @@ class _MagpieHomeState extends State<MagpieHome> with WidgetsBindingObserver {
       if (period != null) _trendPeriod = period;
     });
     widget.controller.setTrendVisible(_trendVisible);
+    widget.controller.setTodayDetailsVisible(index == 2 && _period == UsagePeriod.today);
     if (_trendVisible && (!wasVisible || changedPeriod)) {
       unawaited(widget.controller.refreshTrend(_trendPeriod));
     }
@@ -652,7 +653,7 @@ class _MagpieHomeState extends State<MagpieHome> with WidgetsBindingObserver {
         final readings = [
           for (final p in UsagePeriod.values)
             (
-              c.summaryFor(p),
+              c.gatewaySummaryFor(p),
               c.usage.observedAtFor(g.id, 'summary:${p.query}'),
             ),
         ];
@@ -713,12 +714,11 @@ class _MagpieHomeState extends State<MagpieHome> with WidgetsBindingObserver {
     final controller = widget.controller;
     final gateway = controller.selectedInstance;
     // Reparent one card across the two scroll views. Keep its series registry,
-    // selected bucket and texture, but never carry them to a new gateway.
+    // selected bucket and texture within one gateway, device zone and day.
     final trendCard = gateway == null
         ? null
         : UsageTrendCard(
-            key: GlobalObjectKey(gateway),
-            summaryFallback: controller.summary,
+            key: GlobalObjectKey(controller.trendIdentity),
             onOpenUsage: _openLedger,
             trend: controller.trendFor(_trendPeriod),
             period: _trendPeriod,
@@ -801,7 +801,10 @@ class _MagpieHomeState extends State<MagpieHome> with WidgetsBindingObserver {
           isSynchronizing: controller.isSynchronizing || controller.settling,
           onPeriodChanged: (period) {
             setState(() => _period = period);
-            unawaited(controller.refreshSummary(period));
+            controller.setTodayDetailsVisible(period == UsagePeriod.today);
+            if (period == UsagePeriod.sevenDays) {
+              unawaited(controller.refreshSummary(period));
+            }
           },
           onRefresh: controller.refreshSelected,
           onRouteSelected: (id) => unawaited(_openRoute(id)),

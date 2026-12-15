@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:flutter/foundation.dart';
 
 import 'usage_time_zone.dart';
+import 'usage_trend.dart';
 
 enum UsagePeriod {
   today('today', '今天'),
@@ -19,16 +20,14 @@ List<UsageLedgerRow> ledgerRowsForPeriod(
   UsagePeriod period, {
   required DateTime now,
   DateTime? periodStart,
+  UsageLocalTime Function(DateTime) local = UsageLocalTime.device,
 }) {
   final localNow = now.toUtc().toLocal();
-  // 网关摘要给出的是绝对起点。缺失时才按手机日历回退，不能跨 DST 减 144 小时。
-  final start =
-      periodStart ??
-      DateTime(
-        localNow.year,
-        localNow.month,
-        localNow.day - (period == UsagePeriod.today ? 0 : 6),
-      );
+  // 今天与趋势共用手机日界线；仅七天沿用网关摘要的绝对起点。
+  final start = period == UsagePeriod.today
+      ? usageDayStart(now, local: local)
+      : periodStart ??
+            DateTime(localNow.year, localNow.month, localNow.day - 6);
   return List.unmodifiable(
     rows.where((row) {
       final time = row.time;
@@ -72,6 +71,7 @@ class UsageSummary {
   const UsageSummary({
     required this.period,
     required this.since,
+    this.until,
     required this.calls,
     required this.input,
     required this.output,
@@ -84,6 +84,7 @@ class UsageSummary {
 
   final String period;
   final DateTime? since;
+  final DateTime? until;
   final int calls;
   final int input;
   final int output;
@@ -96,6 +97,32 @@ class UsageSummary {
   int get allTokens => input + output + cacheRead + cacheWrite;
 
   int get cacheTokens => cacheRead + cacheWrite;
+
+  // 仅供应用内明细使用。网关摘要和小组件快照仍按其原有周期存取。
+  factory UsageSummary.localToday(UsageTrend trend) => UsageSummary(
+    period: 'today',
+    since: trend.since,
+    until: trend.localToday ? trend.until : null,
+    calls: trend.total.calls,
+    input: trend.total.input,
+    output: trend.total.output,
+    cacheRead: trend.total.cacheRead,
+    cacheWrite: trend.total.cacheWrite,
+    reasoning: trend.total.reasoning,
+    bucket: trend.bucket,
+    series: List.unmodifiable(
+      trend.series.map(
+        (p) => UsagePoint(
+          label: trend.tick(p),
+          time: p.time,
+          input: p.input,
+          output: p.output,
+          cacheRead: p.cacheRead,
+          cacheWrite: p.cacheWrite,
+        ),
+      ),
+    ),
+  );
 
   factory UsageSummary.fromJson(Map<String, dynamic> json) {
     final points = json['series'];

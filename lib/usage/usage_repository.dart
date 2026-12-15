@@ -7,6 +7,7 @@ import 'package:sqflite/sqflite.dart';
 import '../connections/remote_client.dart';
 import '../connections/remote_instance.dart';
 import '../storage/mobile_database.dart';
+import 'usage_local_today.dart';
 import 'usage_models.dart';
 import 'usage_time_zone.dart';
 import 'usage_trend.dart';
@@ -24,7 +25,13 @@ abstract interface class UsageSource {
 }
 
 class RemoteUsageSource implements UsageSource {
-  RemoteUsageSource(this.client);
+  RemoteUsageSource(
+    this.client, {
+    DateTime Function() clock = DateTime.now,
+    UsageLocalTime Function(DateTime) local = UsageLocalTime.device,
+  }) : _today = UsageTodayReader(clock: clock, local: local);
+
+  final UsageTodayReader _today;
 
   final RemoteClient client;
 
@@ -56,7 +63,7 @@ class RemoteUsageSource implements UsageSource {
     required String timeZone,
     Map<String, String> filters = const {},
   }) async {
-    final query = <String, String>{
+    final picks = <String, String>{
       for (final entry in filters.entries)
         if (const {
               'model',
@@ -74,11 +81,31 @@ class RemoteUsageSource implements UsageSource {
             }.contains(entry.key) &&
             entry.value.isNotEmpty)
           entry.key: entry.value,
+    };
+    // day 是网关日下钻，会使合计、排名和小时序列的范围不一致。
+    if (period == UsageTrendPeriod.today) picks.remove('day');
+    final query = {
+      ...picks,
       'period': period.query,
       'offset': '0',
       'limit': '1',
       if (timeZone.isNotEmpty) 'tz': timeZone,
     };
+    if (period == UsageTrendPeriod.today) {
+      return _today.read(
+        instance,
+        timeZone,
+        picks,
+        (range) => _requestTrend(instance, {...query, 'period': range}),
+      );
+    }
+    return UsageTrend.fromJson(await _requestTrend(instance, query));
+  }
+
+  Future<Map<String, dynamic>> _requestTrend(
+    RemoteInstance instance,
+    Map<String, String> query,
+  ) async {
     final encoded = query.entries
         .map((entry) => '${entry.key}=${Uri.encodeQueryComponent(entry.value)}')
         .join('&');
@@ -97,11 +124,10 @@ class RemoteUsageSource implements UsageSource {
     if (body is! Map<String, dynamic>) {
       throw const FormatException('用量趋势格式无效');
     }
-    final trend = UsageTrend.fromJson(body);
-    if (trend.period != period.query) {
+    if (body['period'] != query['period']) {
       throw const FormatException('网关返回的用量周期与所选范围不一致');
     }
-    return trend;
+    return body;
   }
 
   @override
@@ -294,6 +320,9 @@ class UsageRepository extends ChangeNotifier {
     final stableFilters = Map<String, String>.unmodifiable({
       for (final key in filterKeys) key: filters[key]!,
     });
+    final day = period == UsageTrendPeriod.today
+        ? usageDayStart(_clock())
+        : null;
     final taskKey = jsonEncode([
       instance.id,
       instance.secretVersion,
@@ -301,6 +330,7 @@ class UsageRepository extends ChangeNotifier {
       period.query,
       timeZone,
       stableFilters,
+      day?.millisecondsSinceEpoch,
     ]);
     final existing = _trendTasks[taskKey];
     if (existing != null) return existing;

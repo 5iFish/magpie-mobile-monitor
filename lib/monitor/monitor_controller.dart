@@ -8,6 +8,7 @@ import '../connections/remote_instance.dart';
 import '../routes/route_monitor_controller.dart';
 import '../usage/usage_models.dart';
 import '../usage/usage_repository.dart';
+import '../usage/usage_time_zone.dart';
 import '../usage/usage_trend.dart';
 
 class MonitorController extends ChangeNotifier {
@@ -17,6 +18,7 @@ class MonitorController extends ChangeNotifier {
     required this._routes,
     required this._remoteClient,
     this.timeZone = '',
+    this._clock = DateTime.now,
   }) : _instancesRepository = instances {
     _routes.onRequestFinished = (instance, routeId) {
       unawaited(_settleRequest(instance, routeId));
@@ -30,6 +32,68 @@ class MonitorController extends ChangeNotifier {
   final RouteMonitorController _routes;
   final RemoteClient _remoteClient;
   String timeZone;
+  final DateTime Function() _clock;
+  late DateTime _day = usageDayStart(_clock());
+  UsageSummary? _todayDetails;
+  bool _todayDetailsVisible = false;
+  Object _trendIdentity = Object();
+  Object get trendIdentity => _trendIdentity;
+
+  void _resetToday() {
+    _day = usageDayStart(_clock());
+    _todayDetails = null;
+    _trendIdentity = Object();
+    _trendEpoch++;
+    _trends.clear();
+    _trendLoading.clear();
+    _trendErrors.clear();
+    _trendObservedAt.clear();
+  }
+
+  bool _checkDate() {
+    if (_day == usageDayStart(_clock())) return false;
+    _resetToday();
+    return true;
+  }
+
+  bool get _readingAllToday =>
+      _homeTrendPeriod == UsageTrendPeriod.today && _trendFilters.isEmpty;
+
+  void setTodayDetailsVisible(bool visible) {
+    _todayDetailsVisible = visible;
+    if (!visible) return;
+    if (_checkDate()) {
+      unawaited(refreshTrend(_homeTrendPeriod));
+    }
+    if (!_readingAllToday && _todayDetails == null) {
+      unawaited(_refreshTodayDetails());
+    }
+  }
+
+  // 筛选变化不改变下方独立明细的口径。默认直接复用图表的同一次响应。
+  Future<void> _refreshTodayDetails() async {
+    final selected = _selectedInstance;
+    if (!_todayDetailsVisible || selected == null) return;
+    _checkDate();
+    final identity = _trendIdentity;
+    UsageTrend? value;
+    try {
+      value = await _usage.refreshTrend(
+        selected,
+        UsageTrendPeriod.today,
+        timeZone: timeZone,
+      );
+    } catch (_) {
+      // 勿回退到周期不同的网关摘要。
+    }
+    if (_isSelected(selected) &&
+        identity == _trendIdentity &&
+        _day == usageDayStart(_clock())) {
+      _todayDetails = value == null ? null : UsageSummary.localToday(value);
+      _notify();
+    }
+  }
+
   List<RemoteInstance> _instances = const [];
   RemoteInstance? _selectedInstance;
   final _summaries = <UsagePeriod, UsageSummary>{};
@@ -72,13 +136,14 @@ class MonitorController extends ChangeNotifier {
   Future<void> updateTimeZone(String value) async {
     if (value == timeZone || _disposed) return;
     timeZone = value;
-    _trendEpoch++;
-    _trends.clear();
-    _trendLoading.clear();
-    _trendErrors.clear();
-    _trendObservedAt.clear();
+    _resetToday();
     _notify();
-    if (_foreground && _trendVisible) await refreshTrend(_homeTrendPeriod);
+    if (_foreground && _trendVisible) {
+      await Future.wait([
+        refreshTrend(_homeTrendPeriod),
+        if (!_readingAllToday) _refreshTodayDetails(),
+      ]);
+    }
   }
 
   Future<void> setTrendFilters(Map<String, String> filters) {
@@ -92,8 +157,14 @@ class MonitorController extends ChangeNotifier {
 
   List<UsageLedgerRow> _rows = const [];
   List<UsageLedgerRow> get rows => _rows;
-  UsageSummary? summaryFor(UsagePeriod period) => _summaries[period];
-  UsageTrend? trendFor(UsageTrendPeriod period) => _trends[period];
+  UsageSummary? gatewaySummaryFor(UsagePeriod period) => _summaries[period];
+  UsageSummary? summaryFor(UsagePeriod period) => period == UsagePeriod.today
+      ? (_day == usageDayStart(_clock()) ? _todayDetails : null)
+      : _summaries[period];
+  UsageTrend? trendFor(UsageTrendPeriod period) =>
+      period == UsageTrendPeriod.today && _day != usageDayStart(_clock())
+      ? null
+      : _trends[period];
   Object? trendErrorFor(UsageTrendPeriod period) => _trendErrors[period];
   bool trendIsLoading(UsageTrendPeriod period) =>
       _trendLoading.contains(period);
@@ -113,7 +184,7 @@ class MonitorController extends ChangeNotifier {
 
   List<RemoteInstance> get instances => _instances;
   RemoteInstance? get selectedInstance => _selectedInstance;
-  UsageSummary? get summary => _summaries[UsagePeriod.today];
+  UsageSummary? get summary => summaryFor(UsagePeriod.today);
   List<ProviderQuota> get quotas => _quotas;
   List<ConnectionCheck> get connectionChecks => _connectionChecks;
 
@@ -257,7 +328,9 @@ class MonitorController extends ChangeNotifier {
   }
 
   Future<void> refreshTrend(UsageTrendPeriod period) async {
-    if (period != _homeTrendPeriod && _trendFilters.containsKey('day')) {
+    final newDay = _checkDate();
+    if ((period != _homeTrendPeriod || period == UsageTrendPeriod.today) &&
+        _trendFilters.containsKey('day')) {
       _trendEpoch++;
       _trendFilters = Map.unmodifiable({..._trendFilters}..remove('day'));
       _trends.clear();
@@ -268,6 +341,9 @@ class MonitorController extends ChangeNotifier {
     final epoch = _trendEpoch;
     final selected = _selectedInstance;
     if (selected == null) return;
+    bool current() => _isSelected(selected) && epoch == _trendEpoch;
+    final allToday = _readingAllToday;
+    if (newDay && !allToday) unawaited(_refreshTodayDetails());
     _trendLoading.add(period);
     _trendErrors.remove(period);
     _notify();
@@ -278,16 +354,24 @@ class MonitorController extends ChangeNotifier {
         timeZone: timeZone,
         filters: _trendFilters,
       );
-      if (trend != null && _isSelected(selected) && epoch == _trendEpoch) {
+      if (trend != null &&
+          current() &&
+          (period != UsageTrendPeriod.today ||
+              _day == usageDayStart(_clock()))) {
+        if (allToday) _todayDetails = UsageSummary.localToday(trend);
         _trends[period] = trend;
-        _trendObservedAt[period] = DateTime.now();
+        _trendObservedAt[period] = _clock();
       }
     } catch (error) {
-      if (_isSelected(selected) && epoch == _trendEpoch) {
+      if (current()) {
+        if (period == UsageTrendPeriod.today && error is FormatException) {
+          _trends.remove(period);
+          if (allToday) _todayDetails = null;
+        }
         _trendErrors[period] = error;
       }
     } finally {
-      if (_isSelected(selected) && epoch == _trendEpoch) {
+      if (current()) {
         _trendLoading.remove(period);
         _notify();
       }
@@ -334,7 +418,8 @@ class MonitorController extends ChangeNotifier {
     bool refreshTrend = true,
   }) async {
     if (instance == null || !_isSelected(instance)) return;
-    final readTrend = _trendVisible && refreshTrend;
+    final newDay = _checkDate();
+    final readTrend = _trendVisible && (refreshTrend || newDay);
     _loading = true;
     _notify();
     UsageSummary? cachedSummary;
@@ -369,6 +454,7 @@ class MonitorController extends ChangeNotifier {
       refreshSummary(UsagePeriod.today),
       refreshSummary(UsagePeriod.sevenDays),
       if (readTrend && _trendVisible) this.refreshTrend(_homeTrendPeriod),
+      if (!_readingAllToday) _refreshTodayDetails(),
       refreshQuotas(),
     ];
     if (refreshLedger) reads.add(_syncLedger(instance));
@@ -386,6 +472,7 @@ class MonitorController extends ChangeNotifier {
     try {
       await Future.wait([
         if (_trendVisible) refreshTrend(_homeTrendPeriod),
+        if (!_readingAllToday) _refreshTodayDetails(),
         refreshSummary(UsagePeriod.sevenDays),
         _syncLedger(instance),
         refreshSummary(UsagePeriod.today).catchError((Object _) {}),
@@ -460,13 +547,9 @@ class MonitorController extends ChangeNotifier {
       }
     }
     _selectedInstance = instance;
-    _trendEpoch++;
     _trendFilters = const {};
+    _resetToday();
     _summaries.clear();
-    _trends.clear();
-    _trendErrors.clear();
-    _trendLoading.clear();
-    _trendObservedAt.clear();
     _settling.clear();
     _rows = const [];
     _quotas = const [];
@@ -478,12 +561,8 @@ class MonitorController extends ChangeNotifier {
   Future<void> clearLocalReadings() async {
     final id = _selectedInstance?.id;
     if (id == null) return;
-    _trendEpoch++;
+    _resetToday();
     _summaries.clear();
-    _trends.clear();
-    _trendErrors.clear();
-    _trendLoading.clear();
-    _trendObservedAt.clear();
     _rows = const [];
     _quotas = const [];
     await _usage.clearInstanceData(id);

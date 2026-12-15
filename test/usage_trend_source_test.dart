@@ -8,6 +8,7 @@ import 'package:magpie_monitor/connections/remote_instance.dart';
 import 'package:magpie_monitor/connections/secret_store.dart';
 import 'package:magpie_monitor/usage/usage_repository.dart';
 import 'package:magpie_monitor/usage/usage_trend.dart';
+import 'package:magpie_monitor/usage/usage_time_zone.dart';
 
 void main() {
   test('requests the exact rolling preset and device IANA zone without paging rows', () async {
@@ -85,14 +86,23 @@ void main() {
                 dayStart: 0,
                 since: '2026-12-13T00:00:00Z',
                 until: '2026-12-13T01:00:00Z',
-              ),
+              )..addAll({
+                'total': 1,
+                'rows': [{'t': '2026-12-13T00:58:30Z'}],
+              })..update('series', (series) => [
+                {...(series as List).first as Map, 'time': '2026-12-13T00:00:00Z', 'cache_write': 0},
+                {'time': '2026-12-13T01:00:00Z', 'calls': 0, 'input': 0, 'output': 0, 'cache_read': 0, 'cache_write': 0},
+              ]),
             ),
           );
         await request.response.close();
       });
       final client = RemoteClient(secrets: _MemorySecretStore());
       addTearDown(client.close);
-      final trend = await RemoteUsageSource(client).readTrend(
+      final trend = await RemoteUsageSource(
+        client, clock: () => DateTime.utc(2026, 12, 13, 1),
+        local: (time) => UsageLocalTime(time, Duration.zero),
+      ).readTrend(
         RemoteInstance(
           id: 'home',
           name: 'Home',
