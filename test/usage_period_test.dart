@@ -22,7 +22,7 @@ void main() {
           now: now,
           periodStart: DateTime(2026, 12, 10, 10),
         ).map((row) => row.id),
-        [],
+        ['today'],
       );
       expect(
         ledgerRowsForPeriod(

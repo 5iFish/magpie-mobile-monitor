@@ -756,7 +756,7 @@ class _UsageTrendCardState extends State<UsageTrendCard> {
                   ))
                 const UsageTrendOption('none', '无网关密钥'),
             ],
-            'model': [
+            'model': trend.options['model'] ?? [
               for (final group in trend.by['model'] ?? <UsageTrendGroup>[])
                 UsageTrendOption(group.id, group.displayName),
             ],

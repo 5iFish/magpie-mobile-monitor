@@ -211,21 +211,24 @@ class UsageTrendGroup extends UsageTrendTotals {
 /// RFC3339 已包含 dayzone 的偏移。原始日期仅用于网关 day 筛选。
 @immutable
 class UsageTrendInstant {
-  const UsageTrendInstant._(this.utc, this.gatewayDay);
+  const UsageTrendInstant._(this.utc, this.gatewayDay, this.offset);
+  final Duration offset;
   final DateTime utc;
   final String gatewayDay;
 
   static UsageTrendInstant? parse(Object? source) {
-    if (source is! String ||
-        !RegExp(
-          r'^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?(?:[Zz]|[+-]\d\d:\d\d)$',
-        ).hasMatch(source)) {
-      return null;
-    }
     final utc = parseAbsoluteInstant(source);
-    return utc == null
-        ? null
-        : UsageTrendInstant._(utc, source.substring(0, 10));
+    if (utc == null || source is! String) return null;
+    final suffix = source.substring(source.length - 6);
+    final offset = suffix[0] == '+' || suffix[0] == '-'
+        ? Duration(
+            minutes:
+                (suffix[0] == '-' ? -1 : 1) *
+                (int.parse(suffix.substring(1, 3)) * 60 +
+                    int.parse(suffix.substring(4))),
+          )
+        : Duration.zero;
+    return UsageTrendInstant._(utc, source.substring(0, 10), offset);
   }
 }
 
@@ -272,6 +275,7 @@ class UsageTrend {
     this.sinceInstant,
     this.untilInstant,
     this.day = '',
+    this.localToday = false,
     this._local = UsageLocalTime.device,
   });
 
@@ -287,13 +291,14 @@ class UsageTrend {
   final UsageTrendInstant? sinceInstant;
   final UsageTrendInstant? untilInstant;
   final String day;
+  final bool localToday;
   final UsageLocalTime Function(DateTime) _local;
   DateTime? get since => sinceInstant?.utc;
   DateTime? get until => untilInstant?.utc;
   bool get hasBounds => since != null && until != null;
   bool get _rolling => period == 'last:24h';
 
-  // 只把网关显式返回的 until 当作范围截止；自然日的最后一项仍是桶起点。
+  // 手机今天用已核实的查询截止时刻。其他周期仅采用网关显式返回的 until。
   DateTime? get _rangeEnd => until;
 
   String get rangeLabel {
@@ -332,6 +337,7 @@ class UsageTrend {
       if (end != null) _local(end).zone,
     };
     final offset = zones.isEmpty ? '' : '（${zones.join(' / ')}）';
+    if (localToday) return '手机时间$offset · 按手机日历统计';
     return '手机时间$offset · ${_rolling ? '网关滚动统计' : '按网关日统计'}';
   }
 
@@ -422,6 +428,8 @@ class UsageTrend {
   factory UsageTrend.fromJson(
     Map<String, dynamic> json, {
     UsageLocalTime Function(DateTime) local = UsageLocalTime.device,
+    bool localToday = false,
+    Map<String, String> filters = const {},
   }) {
     if (json['series'] is! List || json['by'] is! Map) {
       throw const FormatException('网关未提供分时用量和拆分统计，请更新 Magpie。');
@@ -441,8 +449,10 @@ class UsageTrend {
     if (since != null && until != null && since.utc.isAfter(until.utc)) {
       throw const FormatException('网关返回的统计范围结束时间早于开始时间。');
     }
+    final groups = _groups(json['by']);
     return UsageTrend(
       local: local,
+      localToday: localToday,
       period: _text(json['period']),
       bucket: _text(json['bucket']),
       zone: _text(json['zone']),
@@ -454,9 +464,14 @@ class UsageTrend {
       day: _text(json['day']),
       total: UsageTrendTotals.fromJson(json),
       series: List.unmodifiable(points),
-      by: _groups(json['by']),
-      chartBy: _groups(json['chartBy']),
+      by: _matchingGroups(groups, filters),
+      chartBy: _matchingGroups(_groups(json['chartBy']), filters),
       options: Map.unmodifiable({
+        if (filters.isNotEmpty)
+          'model': List<UsageTrendOption>.unmodifiable([
+            for (final group in groups['model'] ?? <UsageTrendGroup>[])
+              UsageTrendOption(group.id, group.displayName),
+          ]),
         for (final entry in const {
           'agent': 'agents',
           'provider': 'providers',
@@ -497,6 +512,30 @@ Map<String, List<UsageTrendGroup>> _groups(Object? raw) => Map.unmodifiable({
         ),
       ),
 });
+
+// 网关 by 在当前维度上取消筛选以保留菜单候选。排名和图例只用
+// 匹配项，modelAt 是 provider/model，其中模型名本身还可能包含 /。
+Map<String, List<UsageTrendGroup>> _matchingGroups(
+  Map<String, List<UsageTrendGroup>> groups,
+  Map<String, String> filters,
+) {
+  if (filters.isEmpty) return groups;
+  bool matches(String key, String id) {
+    if (key != 'modelAt') return filters[key] == null || filters[key] == id;
+    if (filters['model'] == null && filters['provider'] == null) return true;
+    final slash = id.indexOf('/');
+    return slash >= 0 &&
+        matches('provider', id.substring(0, slash)) &&
+        matches('model', id.substring(slash + 1));
+  }
+
+  return Map.unmodifiable({
+    for (final entry in groups.entries)
+      entry.key: List<UsageTrendGroup>.unmodifiable(
+        entry.value.where((g) => matches(entry.key, g.id)),
+      ),
+  });
+}
 
 Map<int, int> _rateBins(Object? value) => Map.unmodifiable({
   for (final entry in _map(value).entries)

@@ -47,7 +47,7 @@ class UsagePage extends StatelessWidget {
     final visibleRows = ledgerRowsForPeriod(
       rows,
       period,
-      now: DateTime.now(),
+      now: summary?.until ?? DateTime.now(),
       periodStart: summary?.since,
     );
     final shownCount = showLedger
@@ -221,7 +221,11 @@ class UsagePage extends StatelessWidget {
                       style: theme.textTheme.bodySmall,
                     ),
                     Text(
-                      summary?.since == null
+                      period == UsagePeriod.today
+                          ? summary?.until == null
+                              ? '统计口径 · 按手机日历统计，今日汇总暂不可用，账本显示已同步记录'
+                              : '统计口径 · 按手机日历统计，从当日零点至 ${formatLocalTimestamp(summary!.until!)}，账本显示已同步记录'
+                          : summary?.since == null
                           ? '统计口径 · 按网关周期；未收到可定位的绝对起点，列表回退到手机日历起点，截止按手机时钟过滤'
                           : '统计口径 · 按网关周期；起点 ${formatLocalTimestamp(summary!.since!)}；接口未提供截止时刻，明细按手机当前时刻过滤',
                       style: theme.textTheme.bodySmall,

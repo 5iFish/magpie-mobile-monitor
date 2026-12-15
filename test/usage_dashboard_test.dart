@@ -87,18 +87,17 @@ void main() {
     await tester.pump();
     expect(f.usage.requestedZones, [zone]);
     expect(f.controller.trendFor(UsageTrendPeriod.today), isNull);
-    expect(plot, findsOneWidget);
-    expect(tester.widget<UsageTrendPlot>(plot).selected, selected);
-    expect(find.textContaining('以下暂为'), findsOneWidget);
+    expect(plot, findsNothing);
+    expect(find.textContaining('以下暂为'), findsNothing);
     f.usage.pending!.complete();
     await tester.pumpAndSettle();
     expect(tester.widget<UsageTrendCard>(card).trend, isNot(same(previous)));
-    expect(tester.widget<UsageTrendPlot>(plot).selected, selected);
+    expect(tester.widget<UsageTrendPlot>(plot).selected, isNull);
     await tab(tester, '用量');
-    expect(tester.widget<UsageTrendPlot>(plot).selected, selected);
-    expect(find.textContaining('统计口径 · 按网关周期'), findsOneWidget);
+    expect(tester.widget<UsageTrendPlot>(plot).selected, isNull);
+    expect(find.textContaining('统计口径 · 按手机日历统计'), findsOneWidget);
     expect(f.controller.trendFilters, {'agent': 'a0'});
-    expect(f.usage.requestedZones, [zone]);
+    expect(f.usage.requestedZones, [zone, zone]);
     await tester.pumpWidget(const SizedBox.shrink());
   });
 

@@ -25,10 +25,12 @@ void main() {
   late RouteMonitorController routes;
   late UsageRepository usage;
   late MonitorController controller;
+  late DateTime now;
 
   setUpAll(sqfliteFfiInit);
 
   setUp(() async {
+    now = DateTime.now();
     database = await databaseFactoryFfi.openDatabase(inMemoryDatabasePath);
     await MobileDatabase.createSchema(database);
     secrets = _MemorySecretStore();
@@ -38,6 +40,7 @@ void main() {
     source = _FakeUsageSource();
     usage = UsageRepository(
       database: database,
+      clock: () => now,
       source: source,
       isCurrent: (id, version) =>
           controller.selectedInstance?.id == id &&
@@ -46,6 +49,7 @@ void main() {
     controller = MonitorController(
       instances: instances,
       usage: usage,
+      clock: () => now,
       routes: routes,
       remoteClient: RemoteClient(secrets: secrets),
     );
@@ -107,9 +111,33 @@ void main() {
     },
   );
 
+  test('today ignores gateway day filters and reloads other picks after a zone change', () async {
+    final gateway = await instances.add(
+      name: 'Home',
+      address: 'http://localhost:8317',
+      secret: 'fixture',
+    );
+    await instances.select(gateway.id);
+    await controller.initialize();
+    controller.setTrendVisible(true);
+    await controller.setTrendFilters({'agent': 'codex', 'day': '2026-12-13'});
+    expect(source.trendRequests, hasLength(1));
+    expect(source.trendRequests.single.$1, '');
+    expect(source.trendRequests.single.$2, {'agent': 'codex'});
+
+    await controller.updateTimeZone('America/New_York');
+
+    expect(controller.trendFilters, {'agent': 'codex'});
+    expect(source.trendRequests, hasLength(2));
+    expect(source.trendRequests.last.$1, 'America/New_York');
+    expect(source.trendRequests.last.$2, {'agent': 'codex'});
+    expect(controller.trendFor(UsageTrendPeriod.today)?.period, 'today');
+  });
+
   test(
-    'device-zone changes refresh trends and keep gateway-day filters',
+    'midnight invalidates the chart, details and in-flight today task',
     () async {
+      now = DateTime(2026, 12, 14, 23, 59);
       final gateway = await instances.add(
         name: 'Home',
         address: 'http://localhost:8317',
@@ -117,21 +145,66 @@ void main() {
       );
       await instances.select(gateway.id);
       await controller.initialize();
-      controller.setTrendVisible(true);
-      await controller.setTrendFilters({'agent': 'codex', 'day': '2026-12-13'});
-      expect(source.trendRequests, hasLength(1));
-      expect(source.trendRequests.single.$1, '');
-      expect(source.trendRequests.single.$2['agent'], 'codex');
-      expect(source.trendRequests.single.$2['day'], '2026-12-13');
+      await controller.refreshSelected();
+      await controller.refreshTrend(UsageTrendPeriod.today);
+      final identity = controller.trendIdentity;
+      expect(controller.summary?.calls, 1);
+      final pending = Completer<UsageTrend>();
+      source.pendingTrend = pending;
+      final old = controller.refreshTrend(UsageTrendPeriod.today);
+      now = DateTime(2026, 12, 15);
+      expect(controller.trendFor(UsageTrendPeriod.today), isNull);
+      expect(controller.summary, isNull);
+      final fresh = controller.refreshTrend(UsageTrendPeriod.today);
+      expect(source.trendRequests, hasLength(3));
+      await fresh;
+      expect(controller.trendIdentity, isNot(same(identity)));
+      pending.complete(
+        UsageTrend.fromJson({
+          'period': 'today',
+          'calls': 999,
+          'series': [],
+          'by': {},
+        }),
+      );
+      await old;
+      expect(controller.trendFor(UsageTrendPeriod.today)?.total.calls, 1);
+      expect(controller.summary?.calls, 1);
+      expect(controller.gatewaySummaryFor(UsagePeriod.today)?.input, 1);
+    },
+  );
 
-      await controller.updateTimeZone('America/New_York');
-
-      expect(controller.trendFilters, {'agent': 'codex', 'day': '2026-12-13'});
-      expect(source.trendRequests, hasLength(2));
-      expect(source.trendRequests.last.$1, 'America/New_York');
-      expect(source.trendRequests.last.$2['agent'], 'codex');
-      expect(source.trendRequests.last.$2['day'], '2026-12-13');
-      expect(controller.trendFor(UsageTrendPeriod.today)?.period, 'today');
+  test(
+    'a gateway-day cache never replaces a missing local-day result',
+    () async {
+      final gateway = await instances.add(
+        name: 'Home',
+        address: 'http://localhost:8317',
+        secret: 'fixture',
+      );
+      await instances.select(gateway.id);
+      await database.insert('remote_cache', {
+        'instance_id': gateway.id,
+        'data_key': 'summary:today',
+        'payload': '{"period":"today","input":900,"series":[]}',
+        'observed_at': now.toUtc().toIso8601String(),
+        'secret_version': gateway.secretVersion,
+      });
+      source.failSummaryReads = true;
+      await controller.initialize();
+      await controller.refreshSelected();
+      expect(controller.gatewaySummaryFor(UsagePeriod.today)?.allTokens, 900);
+      expect(controller.summary, isNull);
+      final pending = Completer<UsageTrend>();
+      source.pendingTrend = pending;
+      final read = controller.refreshTrend(UsageTrendPeriod.today);
+      pending.completeError(const FormatException('incomplete hours'));
+      await read;
+      expect(controller.summaryFor(UsagePeriod.today), isNull);
+      expect(
+        controller.trendErrorFor(UsageTrendPeriod.today),
+        isFormatException,
+      );
     },
   );
 
