@@ -111,6 +111,159 @@ void main() {
     },
   );
 
+  testWidgets(
+    'interleaved Agy quota rows stay contiguous and ordered the same in each account',
+    (tester) async {
+      tester.view.physicalSize = const Size(1200, 2800);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      final quotas = [
+        _quota('agy-cpa', 'Claude & GPT · 5 hours', 45, account: 'beta-seat'),
+        _quota('agy-cpa', 'Claude & GPT · 5 hours', 40, account: 'alpha-seat'),
+        _quota('agy-cpa', 'Claude & GPT · 7 days', 41, account: 'beta-seat'),
+        _quota('agy-cpa', 'Gemini · 7 days', 42, account: 'alpha-seat'),
+        _quota('agy-cpa', 'Gemini · 5 hours', 43, account: 'beta-seat'),
+        _quota('agy-cpa', 'Gemini · 5 hours', 44, account: 'alpha-seat'),
+        _quota('agy-cpa', 'Gemini · 7 days', 46, account: 'beta-seat'),
+        _quota('agy-cpa', 'Claude & GPT · 7 days', 47, account: 'alpha-seat'),
+      ];
+
+      for (final sourceRows in [quotas, quotas.reversed.toList()]) {
+        for (final expanded in [true, false]) {
+          await tester.pumpWidget(
+            MaterialApp(
+              home: Scaffold(
+                body: ListView(
+                  children: [
+                    QuotaReadings(
+                      quotas: sourceRows,
+                      observedAt: null,
+                      isStale: false,
+                      expanded: expanded,
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          );
+
+          double y(Finder finder) => tester.getTopLeft(finder).dy;
+          const percentages = [
+            '44%',
+            '42%',
+            '40%',
+            '47%',
+            '43%',
+            '46%',
+            '45%',
+            '41%',
+          ];
+          for (var index = 0; index < percentages.length - 1; index++) {
+            expect(
+              y(find.text(percentages[index])),
+              lessThan(y(find.text(percentages[index + 1]))),
+              reason: expanded
+                  ? 'expanded quota entries must be grouped by account and ordered consistently'
+                  : 'summary quota entries must be grouped by account and ordered consistently',
+            );
+          }
+
+          final alphaFirst = expanded
+              ? y(find.text('alpha-seat'))
+              : y(find.textContaining('alpha-seat').first);
+          final alphaLast = expanded
+              ? alphaFirst
+              : y(find.textContaining('alpha-seat').last);
+          final betaFirst = expanded
+              ? y(find.text('beta-seat'))
+              : y(find.textContaining('beta-seat').first);
+          final betaLast = expanded
+              ? betaFirst
+              : y(find.textContaining('beta-seat').last);
+          expect(alphaFirst, lessThan(betaFirst));
+          expect(alphaLast, lessThan(betaFirst));
+          expect(betaFirst, lessThanOrEqualTo(betaLast));
+        }
+      }
+    },
+  );
+
+  testWidgets(
+    'same account labels retain separate stable identities in both quota views',
+    (tester) async {
+      tester.view.physicalSize = const Size(1200, 1800);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      final quotas = [
+        _quota(
+          'agy-cpa',
+          'Gemini · 5 hours',
+          40,
+          account: 'shared-seat',
+          from: 'oauth',
+        ),
+        _quota(
+          'agy-cpa',
+          'Claude & GPT · 5 hours',
+          42,
+          account: 'shared-seat',
+          from: 'api',
+        ),
+        _quota(
+          'agy-cpa',
+          'Claude & GPT · 5 hours',
+          41,
+          account: 'shared-seat',
+          from: 'oauth',
+        ),
+        _quota(
+          'agy-cpa',
+          'Gemini · 5 hours',
+          43,
+          account: 'shared-seat',
+          from: 'api',
+        ),
+      ];
+
+      for (final expanded in [true, false]) {
+        await tester.pumpWidget(
+          MaterialApp(
+            home: Scaffold(
+              body: ListView(
+                children: [
+                  QuotaReadings(
+                    quotas: quotas,
+                    observedAt: null,
+                    isStale: false,
+                    expanded: expanded,
+                  ),
+                ],
+              ),
+            ),
+          ),
+        );
+
+        const percentages = ['43%', '42%', '40%', '41%'];
+        for (var index = 0; index < percentages.length - 1; index++) {
+          expect(
+            tester.getTopLeft(find.text(percentages[index])).dy,
+            lessThan(
+              tester.getTopLeft(find.text(percentages[index + 1])).dy,
+            ),
+          );
+        }
+        expect(
+          expanded
+              ? find.text('shared-seat')
+              : find.textContaining('shared-seat'),
+          expanded ? findsNWidgets(2) : findsNWidgets(4),
+        );
+      }
+    },
+  );
+
   test('quota readings preserve their widget key', () {
     final key = UniqueKey();
     final widget = QuotaReadings(
@@ -1062,12 +1215,15 @@ ProviderQuota _quota(
   double? remaining, {
   DateTime? resetAt,
   String account = '',
+  String kind = 'subscription',
+  String from = '',
 }) => ProviderQuota(
   provider: provider,
   name: provider,
   account: account,
+  from: from,
   plan: null,
-  kind: 'subscription',
+  kind: kind,
   asOf: DateTime(2026, 12, 10, 12),
   readAt: DateTime(2026, 12, 10, 12),
   error: null,

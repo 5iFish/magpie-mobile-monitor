@@ -744,7 +744,6 @@ class QuotaReadings extends StatelessWidget {
             String title,
             List<_QuotaReading> readings,
             bool followed,
-            _QuotaReading strictest,
           })
         >[];
     if (!expanded) {
@@ -755,20 +754,16 @@ class QuotaReadings extends StatelessWidget {
           for (final quota in candidates) ..._quotaReadings(quota),
         ];
         if (readings.isEmpty) continue;
-        final strictest = readings.reduce(
-          (best, next) => _compareQuotaReadings(next, best) < 0 ? next : best,
-        );
         summaries.add((
           provider: supplier.id,
           title: _quotaSupplierName(supplier.quotas.first, hideProviderAliases),
           readings: _orderedSummaryReadings(readings),
           followed: matching.isNotEmpty,
-          strictest: strictest,
         ));
       }
       summaries.sort(
         (a, b) => a.followed == b.followed
-            ? _compareQuotaReadings(a.strictest, b.strictest)
+            ? _compareQuotaTextOrder(a.provider, b.provider)
             : (a.followed ? -1 : 1),
       );
     }
@@ -920,20 +915,15 @@ List<_QuotaSupplierGroup> _quotaSuppliers(List<ProviderQuota> quotas) {
     if (id.isEmpty) continue;
     suppliers.putIfAbsent(id, () => _QuotaSupplierGroup(id)).quotas.add(quota);
   }
-  return suppliers.values.toList();
+  final ordered = suppliers.values.toList()
+    ..sort((left, right) => _compareQuotaTextOrder(left.id, right.id));
+  return ordered;
 }
 
 List<_QuotaAccountGroup> _quotaAccounts(_QuotaSupplierGroup supplier) {
   final accounts = <String, _QuotaAccountGroup>{};
   for (final quota in supplier.quotas) {
-    final account = quota.account.trim();
-    final id = jsonEncode([
-      quota.provider.trim(),
-      quota.kind,
-      quota.from,
-      account,
-      if (account.isEmpty) identityHashCode(quota),
-    ]);
+    final id = _quotaAccountIdentity(quota);
     final group = accounts.putIfAbsent(id, () => _QuotaAccountGroup(id, quota));
     for (final reading in _quotaReadings(quota)) {
       final pool = reading.pool?.trim();
@@ -952,14 +942,34 @@ List<_QuotaAccountGroup> _quotaAccounts(_QuotaSupplierGroup supplier) {
       poolGroup.readings.add(reading);
     }
   }
-  for (final account in accounts.values) {
-    account.unpooled.sort(_compareQuotaReadings);
+  final ordered = accounts.values.toList()
+    ..sort((left, right) => _compareQuotaTextOrder(left.id, right.id));
+  for (final account in ordered) {
+    final isAgy = _isAgyQuota(account.quota);
+    account.pools.sort(
+      (left, right) =>
+          _compareQuotaPoolOrder(left.pool, right.pool, isAgy: isAgy),
+    );
+    account.unpooled.sort(_compareQuotaEntryOrder);
     for (final pool in account.pools) {
-      pool.readings.sort(_compareQuotaReadings);
+      pool.readings.sort(_compareQuotaEntryOrder);
     }
   }
-  return accounts.values.toList();
+  return ordered;
 }
+
+String _quotaAccountIdentity(ProviderQuota quota) {
+  // Match the stable provider/source/account identity used by quota follows.
+  return jsonEncode([
+    quota.provider.trim(),
+    quota.kind.trim(),
+    quota.from.trim(),
+    quota.account.trim(),
+  ]);
+}
+
+bool _isAgyQuota(ProviderQuota quota) =>
+    _agyProvider.hasMatch(quota.provider) || _agyProvider.hasMatch(quota.name);
 
 final _agyProvider = RegExp(
   r'(?:^|[^a-z0-9])(?:agy|antigravity)(?:$|[^a-z0-9])',
@@ -1061,8 +1071,7 @@ List<_QuotaReading> _agyReadings(ProviderQuota quota) {
 }
 
 List<_QuotaReading> _quotaReadings(ProviderQuota quota) {
-  if (_agyProvider.hasMatch(quota.provider) ||
-      _agyProvider.hasMatch(quota.name)) {
+  if (_isAgyQuota(quota)) {
     return _agyReadings(quota);
   }
   final readings = <_QuotaReading>[];
@@ -1181,6 +1190,90 @@ int _compareQuotaReadings(_QuotaReading left, _QuotaReading right) {
   if (a == null) return b == null ? 0 : 1;
   if (b == null) return -1;
   return a.compareTo(b);
+}
+
+int _compareQuotaPoolOrder(String left, String right, {required bool isAgy}) {
+  if (isAgy) {
+    final leftFamily = _agyFamily(left);
+    final rightFamily = _agyFamily(right);
+    final leftOrder = switch (leftFamily) {
+      'Gemini' => 0,
+      'Claude & GPT' => 1,
+      _ => 2,
+    };
+    final rightOrder = switch (rightFamily) {
+      'Gemini' => 0,
+      'Claude & GPT' => 1,
+      _ => 2,
+    };
+    if (leftOrder != rightOrder) return leftOrder.compareTo(rightOrder);
+  }
+  return _compareQuotaTextOrder(left, right);
+}
+
+int _compareQuotaEntryOrder(_QuotaReading left, _QuotaReading right) {
+  final leftAgy = _isAgyQuota(left.quota);
+  final rightAgy = _isAgyQuota(right.quota);
+  final isAgy = leftAgy || rightAgy;
+  final leftPool = left.pool?.trim() ?? '';
+  final rightPool = right.pool?.trim() ?? '';
+  if (leftPool.isEmpty != rightPool.isEmpty) {
+    return leftPool.isEmpty ? 1 : -1;
+  }
+  if (leftPool.isNotEmpty) {
+    final poolOrder = _compareQuotaPoolOrder(leftPool, rightPool, isAgy: isAgy);
+    if (poolOrder != 0) return poolOrder;
+  }
+
+  final leftLabel = left.label.trim();
+  final rightLabel = right.label.trim();
+  final leftPeriod = _quotaWindowPeriodLabel(leftLabel);
+  final rightPeriod = _quotaWindowPeriodLabel(rightLabel);
+  final periodOrder = _compareQuotaPeriods(leftPeriod, rightPeriod);
+  if (periodOrder != 0) return periodOrder;
+
+  final labelOrder = _compareQuotaTextOrder(leftLabel, rightLabel);
+  if (labelOrder != 0) return labelOrder;
+  final nameOrder = _compareQuotaTextOrder(left.window.name, right.window.name);
+  if (nameOrder != 0) return nameOrder;
+  final laneOrder = _compareQuotaTextOrder(left.window.lane, right.window.lane);
+  if (laneOrder != 0) return laneOrder;
+  if (left.window.aside != right.window.aside) {
+    return left.window.aside ? 1 : -1;
+  }
+  if (left.window.textOnly != right.window.textOnly) {
+    return left.window.textOnly ? 1 : -1;
+  }
+  if (left.window.unlimited != right.window.unlimited) {
+    return left.window.unlimited ? 1 : -1;
+  }
+  return 0;
+}
+
+int _compareQuotaTextOrder(String left, String right) {
+  final normalizedLeft = left.trim();
+  final normalizedRight = right.trim();
+  final caseInsensitiveOrder = normalizedLeft.toLowerCase().compareTo(
+    normalizedRight.toLowerCase(),
+  );
+  return caseInsensitiveOrder != 0
+      ? caseInsensitiveOrder
+      : normalizedLeft.compareTo(normalizedRight);
+}
+
+int _compareQuotaPeriods(String? left, String? right) {
+  int order(String? period) {
+    if (period == null) return 1 << 30;
+    final match = RegExp(r'^(\d+)(h|d)$').firstMatch(period);
+    if (match == null) return 1 << 29;
+    final amount = int.parse(match[1]!);
+    return match[2] == 'd' ? amount * 24 : amount;
+  }
+
+  final leftOrder = order(left);
+  final rightOrder = order(right);
+  if (leftOrder != rightOrder) return leftOrder.compareTo(rightOrder);
+  return (left ?? '').compareTo(right ?? '');
 }
 
 String _quotaSupplierName(ProviderQuota quota, bool hideAccount) {
@@ -1410,18 +1503,19 @@ class _AccountQuotaObservation extends StatelessWidget {
 }
 
 List<_QuotaReading> _orderedSummaryReadings(List<_QuotaReading> readings) {
-  final poolOrder = <String, int>{};
+  final accounts = <String, List<_QuotaReading>>{};
   for (final reading in readings) {
-    final key = reading.pool?.trim() ?? '';
-    poolOrder.putIfAbsent(key, () => poolOrder.length);
+    accounts
+        .putIfAbsent(_quotaAccountIdentity(reading.quota), () => [])
+        .add(reading);
   }
-  final ordered = List<_QuotaReading>.of(readings);
-  ordered.sort((a, b) {
-    final groupA = poolOrder[a.pool?.trim() ?? ''] ?? 0;
-    final groupB = poolOrder[b.pool?.trim() ?? ''] ?? 0;
-    if (groupA != groupB) return groupA.compareTo(groupB);
-    return _compareQuotaReadings(a, b);
-  });
+  final ordered = <_QuotaReading>[];
+  final accountOrder = accounts.keys.toList()..sort(_compareQuotaTextOrder);
+  for (final accountId in accountOrder) {
+    final accountReadings = accounts[accountId]!;
+    accountReadings.sort(_compareQuotaEntryOrder);
+    ordered.addAll(accountReadings);
+  }
   return ordered;
 }
 
@@ -1451,7 +1545,8 @@ class _QuotaSupplierSummaryRow extends StatelessWidget {
     final theme = Theme.of(context);
     final accounts = <String>{
       for (final reading in readings)
-        if (_accountLabel(reading.quota) != null) reading.quota.account.trim(),
+        if (_accountLabel(reading.quota) != null)
+          _quotaAccountIdentity(reading.quota),
     };
     final multipleAccounts = accounts.length > 1;
     final singleAccountLabel = !multipleAccounts && accounts.length == 1
