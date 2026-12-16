@@ -249,17 +249,122 @@ void main() {
         for (var index = 0; index < percentages.length - 1; index++) {
           expect(
             tester.getTopLeft(find.text(percentages[index])).dy,
-            lessThan(
-              tester.getTopLeft(find.text(percentages[index + 1])).dy,
-            ),
+            lessThan(tester.getTopLeft(find.text(percentages[index + 1])).dy),
           );
         }
         expect(
           expanded
               ? find.text('shared-seat')
               : find.textContaining('shared-seat'),
-          expanded ? findsNWidgets(2) : findsNWidgets(4),
+          findsNWidgets(2),
         );
+      }
+    },
+  );
+
+  testWidgets(
+    'separates multiple accounts with themed cards in both quota views',
+    (tester) async {
+      tester.view.physicalSize = const Size(320, 1800);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      final quotas = [
+        _quota('claude', '5 hours', 30, account: 'alpha-seat'),
+        _quota('claude', '5 hours', 70, account: 'beta-seat'),
+      ];
+
+      for (final brightness in [Brightness.light, Brightness.dark]) {
+        final theme = buildMagpieTheme(brightness);
+        for (final expanded in [false, true]) {
+          await tester.pumpWidget(
+            MaterialApp(
+              theme: theme,
+              themeAnimationDuration: Duration.zero,
+              home: Scaffold(
+                body: ListView(
+                  children: [
+                    QuotaReadings(
+                      quotas: quotas,
+                      observedAt: null,
+                      isStale: false,
+                      expanded: expanded,
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          );
+
+          final firstCard = find.byKey(const ValueKey('quota-account-card-0'));
+          final secondCard = find.byKey(const ValueKey('quota-account-card-1'));
+          expect(firstCard, findsOneWidget);
+          expect(secondCard, findsOneWidget);
+          expect(
+            find.descendant(of: firstCard, matching: find.text('alpha-seat')),
+            findsOneWidget,
+          );
+          expect(
+            find.descendant(of: firstCard, matching: find.text('30%')),
+            findsOneWidget,
+          );
+          expect(
+            find.descendant(of: secondCard, matching: find.text('beta-seat')),
+            findsOneWidget,
+          );
+          expect(
+            find.descendant(of: secondCard, matching: find.text('70%')),
+            findsOneWidget,
+          );
+          expect(
+            tester.getTopLeft(firstCard).dy,
+            lessThan(tester.getTopLeft(secondCard).dy),
+          );
+
+          final card = tester.widget<Container>(firstCard);
+          final decoration = card.decoration! as BoxDecoration;
+          expect(decoration.color, theme.colorScheme.surfaceContainerLow);
+          expect(decoration.border, isA<Border>());
+          expect((decoration.border! as Border).top.width, 0.75);
+          expect(decoration.borderRadius, BorderRadius.circular(14));
+          expect(tester.takeException(), isNull);
+        }
+      }
+    },
+  );
+
+  testWidgets(
+    'keeps a single account in the compact layout without an account card',
+    (tester) async {
+      final quota = _quota('claude', '5 hours', 64, account: 'single-seat');
+      for (final expanded in [false, true]) {
+        await tester.pumpWidget(
+          MaterialApp(
+            home: Scaffold(
+              body: ListView(
+                children: [
+                  QuotaReadings(
+                    quotas: [quota],
+                    observedAt: null,
+                    isStale: false,
+                    expanded: expanded,
+                  ),
+                ],
+              ),
+            ),
+          ),
+        );
+
+        expect(
+          find.byKey(const ValueKey('quota-account-card-0')),
+          findsNothing,
+        );
+        expect(find.text('claude'), findsOneWidget);
+        expect(find.textContaining('single-seat'), findsOneWidget);
+        if (!expanded) {
+          expect(find.text('64%'), findsOneWidget);
+        }
+        expect(tester.takeException(), isNull);
       }
     },
   );
@@ -801,9 +906,8 @@ void main() {
       expect(find.text('80%'), findsNWidgets(2));
       expect(find.text('70%'), findsNWidgets(4));
       expect(find.textContaining('Gemini model 01'), findsNothing);
-      expect(find.textContaining('Gemini · 账号已隐藏'), findsOneWidget);
       expect(find.textContaining('Gemini model 18'), findsNothing);
-      expect(find.textContaining('账号已隐藏'), findsNWidgets(7));
+      expect(find.text('账号已隐藏'), findsNWidgets(2));
       expect(find.textContaining('first@example.invalid'), findsNothing);
       expect(find.textContaining('second@example.invalid'), findsNothing);
     },

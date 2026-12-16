@@ -1311,6 +1311,47 @@ class _QuotaSupplierCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final accounts = _quotaAccounts(supplier);
+    final heading = Row(
+      children: [
+        if (providerIconSpec(supplier.id) != null) ...[
+          Padding(
+            padding: const EdgeInsets.only(top: 6, right: 6),
+            child: ProviderBadgeIcon(provider: supplier.id, size: 16),
+          ),
+        ],
+        Expanded(
+          child: _QuotaGroupHeading(
+            _quotaSupplierName(supplier.quotas.first, hideProviderAliases),
+          ),
+        ),
+      ],
+    );
+
+    if (accounts.length > 1) {
+      return Padding(
+        padding: const EdgeInsets.only(top: 12),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 4),
+              child: heading,
+            ),
+            for (var index = 0; index < accounts.length; index++)
+              _QuotaAccountCard(
+                cardKey: ValueKey('quota-account-card-$index'),
+                title: _quotaAccountName(
+                  accounts[index].quota,
+                  hideProviderAliases,
+                ),
+                children: _quotaAccountDetails(accounts[index]),
+              ),
+          ],
+        ),
+      );
+    }
+
     return Container(
       margin: const EdgeInsets.only(top: 12),
       padding: const EdgeInsets.fromLTRB(16, 8, 16, 12),
@@ -1322,46 +1363,74 @@ class _QuotaSupplierCard extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Row(
-            children: [
-              if (providerIconSpec(supplier.id) != null) ...[
-                Padding(
-                  padding: const EdgeInsets.only(top: 6, right: 6),
-                  child: ProviderBadgeIcon(provider: supplier.id, size: 16),
-                ),
-              ],
-              Expanded(
-                child: _QuotaGroupHeading(
-                  _quotaSupplierName(
-                    supplier.quotas.first,
-                    hideProviderAliases,
-                  ),
-                ),
-              ),
-            ],
-          ),
-          for (final account in _quotaAccounts(supplier)) ...[
+          heading,
+          for (final account in accounts) ...[
             _QuotaGroupHeading(
               _quotaAccountName(account.quota, hideProviderAliases),
               level: 1,
             ),
-            _AccountQuotaObservation(account.quota),
-            for (final pool in account.pools) ...[
-              _QuotaGroupHeading(pool.pool, level: 2),
-              for (final entry in pool.readings)
-                _QuotaDetailLine(
-                  window: entry.window,
-                  title: entry.label.isEmpty ? '模型最低余量' : entry.label,
-                  showAside: entry.window.aside,
-                ),
-            ],
-            for (final entry in account.unpooled)
-              _QuotaDetailLine(
-                window: entry.window,
-                title: entry.window.name,
-                showAside: entry.window.aside,
-              ),
+            ..._quotaAccountDetails(account),
           ],
+        ],
+      ),
+    );
+  }
+}
+
+List<Widget> _quotaAccountDetails(_QuotaAccountGroup account) => [
+  _AccountQuotaObservation(account.quota),
+  for (final pool in account.pools) ...[
+    _QuotaGroupHeading(pool.pool, level: 2),
+    for (final entry in pool.readings)
+      _QuotaDetailLine(
+        window: entry.window,
+        title: entry.label.isEmpty ? '模型最低余量' : entry.label,
+        showAside: entry.window.aside,
+      ),
+  ],
+  for (final entry in account.unpooled)
+    _QuotaDetailLine(
+      window: entry.window,
+      title: entry.window.name,
+      showAside: entry.window.aside,
+    ),
+];
+
+class _QuotaAccountCard extends StatelessWidget {
+  const _QuotaAccountCard({
+    required this.cardKey,
+    required this.title,
+    required this.children,
+  });
+
+  final Key cardKey;
+  final String title;
+  final List<Widget> children;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return Container(
+      key: cardKey,
+      margin: const EdgeInsets.only(top: 8),
+      padding: const EdgeInsets.fromLTRB(12, 9, 12, 10),
+      decoration: BoxDecoration(
+        color: theme.colorScheme.surfaceContainerLow,
+        border: Border.all(color: theme.dividerColor, width: 0.75),
+        borderRadius: BorderRadius.circular(14),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            title,
+            maxLines: 2,
+            overflow: TextOverflow.ellipsis,
+            style: theme.textTheme.bodyMedium?.copyWith(
+              fontWeight: FontWeight.w600,
+            ),
+          ),
+          if (children.isNotEmpty) ...[const SizedBox(height: 3), ...children],
         ],
       ),
     );
@@ -1543,16 +1612,73 @@ class _QuotaSupplierSummaryRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final accounts = <String>{
-      for (final reading in readings)
-        if (_accountLabel(reading.quota) != null)
-          _quotaAccountIdentity(reading.quota),
-    };
-    final multipleAccounts = accounts.length > 1;
-    final singleAccountLabel = !multipleAccounts && accounts.length == 1
+    final accountReadings = <String, List<_QuotaReading>>{};
+    for (final reading in readings) {
+      accountReadings
+          .putIfAbsent(_quotaAccountIdentity(reading.quota), () => [])
+          .add(reading);
+    }
+    final accountIds = accountReadings.keys.toList()
+      ..sort(_compareQuotaTextOrder);
+    final multipleAccounts = accountIds.length > 1;
+    final singleAccountLabel = accountIds.length == 1
         ? _accountLabel(readings.first.quota)
         : null;
     final leftSubtitle = [if (followed) '已关注', ?singleAccountLabel].join(' · ');
+
+    if (multipleAccounts) {
+      return Padding(
+        padding: const EdgeInsets.symmetric(vertical: 11),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                if (providerIconSpec(provider) != null) ...[
+                  ProviderBadgeIcon(provider: provider, size: 14),
+                  const SizedBox(width: 5),
+                ],
+                Expanded(
+                  child: Text(
+                    title,
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: theme.textTheme.bodyMedium?.copyWith(
+                      fontWeight: FontWeight.w500,
+                    ),
+                  ),
+                ),
+                if (followed) ...[
+                  const SizedBox(width: 8),
+                  Text('已关注', style: theme.textTheme.bodySmall),
+                ],
+              ],
+            ),
+            for (var index = 0; index < accountIds.length; index++)
+              _QuotaAccountCard(
+                cardKey: ValueKey('quota-account-card-$index'),
+                title: _quotaAccountName(
+                  accountReadings[accountIds[index]]!.first.quota,
+                  hideProviderAlias,
+                ),
+                children: [
+                  for (
+                    var readingIndex = 0;
+                    readingIndex < accountReadings[accountIds[index]]!.length;
+                    readingIndex++
+                  ) ...[
+                    if (readingIndex > 0) const SizedBox(height: 10),
+                    _QuotaSummaryBar(
+                      reading:
+                          accountReadings[accountIds[index]]![readingIndex],
+                    ),
+                  ],
+                ],
+              ),
+          ],
+        ),
+      );
+    }
 
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 11),
@@ -1605,12 +1731,7 @@ class _QuotaSupplierSummaryRow extends StatelessWidget {
               children: [
                 for (var index = 0; index < readings.length; index++) ...[
                   if (index > 0) const SizedBox(height: 10),
-                  _QuotaSummaryBar(
-                    reading: readings[index],
-                    accountLabel: multipleAccounts
-                        ? _accountLabel(readings[index].quota)
-                        : null,
-                  ),
+                  _QuotaSummaryBar(reading: readings[index]),
                 ],
               ],
             ),
@@ -1622,10 +1743,9 @@ class _QuotaSupplierSummaryRow extends StatelessWidget {
 }
 
 class _QuotaSummaryBar extends StatelessWidget {
-  const _QuotaSummaryBar({required this.reading, this.accountLabel});
+  const _QuotaSummaryBar({required this.reading});
 
   final _QuotaReading reading;
-  final String? accountLabel;
 
   @override
   Widget build(BuildContext context) {
@@ -1644,7 +1764,6 @@ class _QuotaSummaryBar extends StatelessWidget {
         : palette.violet;
     final label = [
       reading.summaryLabel,
-      ?accountLabel,
       if (window.aside) '补充额度',
     ].where((value) => value.isNotEmpty).join(' · ');
     final resetText = window.resetAt == null
