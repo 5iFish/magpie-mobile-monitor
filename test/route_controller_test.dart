@@ -7,6 +7,49 @@ import 'package:magpie_monitor/routes/route_feed_parser.dart';
 import 'package:magpie_monitor/routes/route_monitor_controller.dart';
 
 void main() {
+  test(
+    'keeps controller status stale and synchronizing after stream failure',
+    () async {
+      final feed = _FakeRouteFeed();
+      final now = DateTime.utc(2026, 12, 16, 10, 20);
+      feed.snapshots['a'] = [
+        const RouteSnapshot(cursor: 'boot:1', active: 0, routes: []),
+      ];
+      feed.connections['a'] = [
+        RouteFeedConnection(
+          statusCode: 200,
+          messages: Stream<RouteFeedMessage>.error(
+            StateError('fixture disconnect'),
+          ),
+        ),
+      ];
+      final backoffStarted = Completer<void>();
+      final releaseBackoff = Completer<void>();
+      final controller = RouteMonitorController(
+        feed: feed,
+        clock: () => now,
+        delay: (_) {
+          if (!backoffStarted.isCompleted) backoffStarted.complete();
+          return releaseBackoff.future;
+        },
+      );
+      addTearDown(() async {
+        controller.setForeground(false);
+        if (!releaseBackoff.isCompleted) releaseBackoff.complete();
+        controller.dispose();
+        await feed.close();
+      });
+
+      controller.select(_instance('a'));
+      await backoffStarted.future.timeout(const Duration(seconds: 2));
+
+      expect(controller.isStale, isTrue);
+      expect(controller.isSynchronizing, isTrue);
+      expect(controller.lastSuccessfulReadAt, now);
+      expect(controller.connectionIssue, isA<StateError>());
+    },
+  );
+
   test('discards a slow response after the selected gateway changes', () async {
     final feed = _FakeRouteFeed();
     final slowA = Completer<RouteSnapshot>();

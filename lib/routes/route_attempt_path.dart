@@ -200,8 +200,6 @@ class _RouteAttemptPathState extends State<RouteAttemptPath>
           if (a.status != null) 'HTTP ${a.status}',
           if (a.ttftMilliseconds != null)
             '首段 ${(a.ttftMilliseconds! / 1000).toStringAsFixed(1)} 秒',
-          if (!compact && a.elapsedMilliseconds != null)
-            '耗时 ${(a.elapsedMilliseconds! / 1000).toStringAsFixed(1)} 秒',
           if (!compact && route.observations[a.attempt] != null)
             '手机观察 ${TimeOfDay.fromDateTime(route.observations[a.attempt]!.toLocal()).format(context)}',
         ]),
@@ -522,10 +520,11 @@ class _Upstream {
 
 String _status(RouteActivity a, bool current) {
   if (a.phase == 'dropped') return AppCopy.requestInterrupted;
+  if (a.phase == 'done' && a.status == 499) return '已取消';
   if (!current && a.failed) return AppCopy.fallback;
   if (a.phase == 'done') {
     if (a.failed) return '失败';
-    return a.status == 499 ? '已取消' : '完成';
+    return '完成';
   }
   if (a.failed) return '上游失败';
   return switch (a.phase) {

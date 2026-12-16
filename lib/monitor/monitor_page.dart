@@ -32,6 +32,7 @@ class MonitorPage extends StatelessWidget {
     required this.onRefresh,
     required this.onRouteSelected,
     required this.onAddGateway,
+    this.onOpenRecentRoutes,
     this.instances = const [],
     this.onSelectGateway,
     this.onManageGateways,
@@ -72,6 +73,7 @@ class MonitorPage extends StatelessWidget {
   final Future<void> Function() onRefresh;
   final ValueChanged<String> onRouteSelected;
   final VoidCallback onAddGateway;
+  final VoidCallback? onOpenRecentRoutes;
   final ValueChanged<String>? onSelectGateway;
   final VoidCallback? onManageGateways;
   final VoidCallback? onQuotas;
@@ -112,7 +114,25 @@ class MonitorPage extends StatelessWidget {
       DashboardModule.activeRoutes: [
         _SectionHeading(
           title: AppCopy.active,
-          trailing: _CountIndicator(routeState.activeCount),
+          trailing: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              _CountIndicator(routeState.activeCount),
+              if (onOpenRecentRoutes != null) ...[
+                const SizedBox(width: 10),
+                TextButton.icon(
+                  onPressed: onOpenRecentRoutes,
+                  icon: const Icon(Icons.history_rounded, size: 17),
+                  label: const Text('最近路由'),
+                  style: TextButton.styleFrom(
+                    padding: const EdgeInsets.symmetric(horizontal: 8),
+                    visualDensity: VisualDensity.compact,
+                    minimumSize: const Size(0, 36),
+                  ),
+                ),
+              ],
+            ],
+          ),
         ),
         const SizedBox(height: 12),
         _RouteCards(

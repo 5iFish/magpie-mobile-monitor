@@ -23,6 +23,7 @@ import 'routes/route_monitor_controller.dart';
 import 'settings/settings_page.dart';
 import 'settings/quota_follow_page.dart';
 import 'widgets/widget_management_page.dart';
+import 'widgets/primary_navigation_bar.dart';
 
 import 'package:flutter/foundation.dart'
     show defaultTargetPlatform, TargetPlatform, kIsWeb;
@@ -314,7 +315,7 @@ class _MagpieHomeState extends State<MagpieHome> with WidgetsBindingObserver {
   int _lifecycleRevision = 0;
   final _ledgerKey = GlobalKey();
   bool get _trendVisible =>
-      _destination == 2 ||
+      _destination == 1 ||
       (_destination == 0 && _dashboard.isVisible(DashboardModule.tokenUsage));
   late DashboardPreferences _dashboard = widget.dashboard;
   late bool _hideProviderAliases = widget.hideProviderAliases;
@@ -495,21 +496,42 @@ class _MagpieHomeState extends State<MagpieHome> with WidgetsBindingObserver {
       if (period != null) _trendPeriod = period;
     });
     widget.controller.setTrendVisible(_trendVisible);
-    widget.controller.setTodayDetailsVisible(index == 2 && _period == UsagePeriod.today);
+    widget.controller.setTodayDetailsVisible(
+      index == 1 && _period == UsagePeriod.today,
+    );
     if (_trendVisible && (!wasVisible || changedPeriod)) {
       unawaited(widget.controller.refreshTrend(_trendPeriod));
     }
   }
 
   void _openLedger() {
-    _selectDestination(2);
+    _selectDestination(1);
     WidgetsBinding.instance.addPostFrameCallback((_) {
       final target = _ledgerKey.currentContext;
-      if (mounted && _destination == 2 && target != null) {
+      if (mounted && _destination == 1 && target != null) {
         Scrollable.ensureVisible(target);
       }
     });
   }
+
+  Future<void> _openRecentRoutes() => Navigator.of(context).push<void>(
+    MaterialPageRoute<void>(
+      builder: (_) => ListenableBuilder(
+        listenable: widget.controller,
+        builder: (_, _) => RouteListPage(
+          instance: widget.controller.selectedInstance,
+          state: widget.controller.routes.state,
+          ledgerRows: _rows,
+          isSynchronizing: widget.controller.routes.isSynchronizing,
+          isStale: widget.controller.routes.isStale,
+          lastSuccessfulReadAt: widget.controller.routes.lastSuccessfulReadAt,
+          onRouteSelected: (id) => unawaited(_openRoute(id)),
+          onRefresh: widget.controller.refreshSelected,
+          onAddGateway: () => unawaited(_openGatewayForm()),
+        ),
+      ),
+    ),
+  );
 
   Future<void> _takeWidgetLink() async {
     String? value;
@@ -528,7 +550,7 @@ class _MagpieHomeState extends State<MagpieHome> with WidgetsBindingObserver {
     final editingId = int.tryParse(link.queryParameters['edit'] ?? '');
     if (editingId != null && editingId > 0) {
       Navigator.of(context).popUntil((r) => r.isFirst);
-      _selectDestination(3);
+      _selectDestination(2);
       unawaited(_manageWidgets(initialWidgetId: editingId));
       return;
     }
@@ -536,7 +558,7 @@ class _MagpieHomeState extends State<MagpieHome> with WidgetsBindingObserver {
     final controller = widget.controller;
     if (!controller.instances.any((g) => g.id == id)) {
       Navigator.of(context).popUntil((r) => r.isFirst);
-      _selectDestination(3);
+      _selectDestination(2);
       if (controller.instances.isNotEmpty &&
           defaultTargetPlatform == TargetPlatform.android) {
         unawaited(_manageWidgets());
@@ -561,11 +583,15 @@ class _MagpieHomeState extends State<MagpieHome> with WidgetsBindingObserver {
           ? UsagePeriod.sevenDays
           : UsagePeriod.today;
     }
+    if (type == 'routes') {
+      _selectDestination(0);
+      unawaited(_openRecentRoutes());
+      return;
+    }
     _selectDestination(
       switch (type) {
-        'routes' => 1,
-        'tokens' => 2,
-        'browser' => 3,
+        'tokens' => 1,
+        'browser' => 2,
         _ => 0,
       },
       period: type == 'tokens'
@@ -752,9 +778,8 @@ class _MagpieHomeState extends State<MagpieHome> with WidgetsBindingObserver {
               _saveUsageChart();
             },
           );
-    final activeRoutes = controller.routes.state.activeCount;
     final pages = <Widget>[
-      if (_destination == 2)
+      if (_destination == 1)
         const SizedBox.shrink()
       else
         MonitorPage(
@@ -775,20 +800,13 @@ class _MagpieHomeState extends State<MagpieHome> with WidgetsBindingObserver {
           lastUpdatedAt: controller.lastUpdatedAt,
           onRefresh: controller.refreshSelected,
           onRouteSelected: (id) => unawaited(_openRoute(id)),
+          onOpenRecentRoutes: () => unawaited(_openRecentRoutes()),
           onAddGateway: () => unawaited(_openGatewayForm()),
           onSelectGateway: (id) => unawaited(controller.selectGateway(id)),
           onQuotas: _openQuotas,
-          onManageGateways: () => _selectDestination(3),
+          onManageGateways: () => _selectDestination(2),
         ),
-      RouteListPage(
-        instance: controller.selectedInstance,
-        state: controller.routes.state,
-        ledgerRows: _rows,
-        onRouteSelected: (id) => unawaited(_openRoute(id)),
-        onRefresh: controller.refreshSelected,
-        onAddGateway: () => unawaited(_openGatewayForm()),
-      ),
-      if (_destination != 2)
+      if (_destination != 1)
         const SizedBox.shrink()
       else
         UsagePage(
@@ -856,39 +874,9 @@ class _MagpieHomeState extends State<MagpieHome> with WidgetsBindingObserver {
           ],
         ),
       ),
-      bottomNavigationBar: NavigationBar(
+      bottomNavigationBar: PrimaryNavigationBar(
         selectedIndex: _destination,
         onDestinationSelected: _selectDestination,
-        destinations: [
-          const NavigationDestination(
-            icon: Icon(Icons.monitor_heart_outlined),
-            selectedIcon: Icon(Icons.monitor_heart_rounded),
-            label: AppCopy.monitor,
-          ),
-          NavigationDestination(
-            icon: Badge.count(
-              count: activeRoutes,
-              isLabelVisible: activeRoutes > 0,
-              child: const Icon(Icons.alt_route_outlined),
-            ),
-            selectedIcon: Badge.count(
-              count: activeRoutes,
-              isLabelVisible: activeRoutes > 0,
-              child: const Icon(Icons.alt_route_rounded),
-            ),
-            label: AppCopy.routes,
-          ),
-          const NavigationDestination(
-            icon: Icon(Icons.data_usage_outlined),
-            selectedIcon: Icon(Icons.data_usage_rounded),
-            label: AppCopy.usage,
-          ),
-          const NavigationDestination(
-            icon: Icon(Icons.tune_outlined),
-            selectedIcon: Icon(Icons.tune_rounded),
-            label: AppCopy.settings,
-          ),
-        ],
       ),
     );
   }

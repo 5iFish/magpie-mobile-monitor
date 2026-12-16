@@ -58,16 +58,19 @@ void main() {
     await database.close();
   });
 
-  testWidgets('opens monitoring, routes, usage, and settings destinations', (
+  testWidgets('opens monitoring, usage, and settings destinations', (
     tester,
   ) async {
     await tester.pumpWidget(MagpieApp(controller: controller));
     await tester.pumpAndSettle();
     expect(find.text('把远端 Magpie 带到手边'), findsOneWidget);
-
-    await tester.tap(find.text('路由').last);
-    await tester.pumpAndSettle();
-    expect(find.text('路由活动'), findsOneWidget);
+    expect(
+      find.descendant(
+        of: find.byType(NavigationBar),
+        matching: find.text('路由'),
+      ),
+      findsNothing,
+    );
 
     await tester.tap(find.text('用量').last);
     await tester.pumpAndSettle();

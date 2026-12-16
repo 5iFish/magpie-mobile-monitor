@@ -2,6 +2,7 @@ abstract final class AppCopy {
   static const productName = 'Magpie';
   static const monitor = '监控';
   static const routes = '路由';
+  static const recentRoutes = '最近路由';
   static const usage = '用量';
   static const settings = '设置';
   static const active = '正在处理';
