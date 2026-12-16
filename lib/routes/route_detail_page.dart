@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:material_ui/material_ui.dart';
 
 import '../app_copy.dart';
@@ -15,6 +17,9 @@ class RouteListPage extends StatefulWidget {
     required this.instance,
     required this.state,
     required this.ledgerRows,
+    required this.isSynchronizing,
+    required this.isStale,
+    required this.lastSuccessfulReadAt,
     required this.onRouteSelected,
     required this.onRefresh,
     this.onAddGateway,
@@ -23,6 +28,9 @@ class RouteListPage extends StatefulWidget {
   final RemoteInstance? instance;
   final RouteMonitorState state;
   final List<UsageLedgerRow> ledgerRows;
+  final bool isSynchronizing;
+  final bool isStale;
+  final DateTime? lastSuccessfulReadAt;
   final ValueChanged<String> onRouteSelected;
   final Future<void> Function() onRefresh;
   final VoidCallback? onAddGateway;
@@ -36,6 +44,11 @@ class _RouteListPageState extends State<RouteListPage> {
   static const _allProviders = '全部 Provider';
   static const _allModels = '全部模型';
   static const _allResults = '全部结果';
+  static const _processing = '处理中';
+  static const _completed = '完成';
+  static const _failed = '失败';
+  static const _cancelled = '已取消';
+  static const _interrupted = '跟踪中断';
 
   String _agent = _allAgents;
   String _provider = _allProviders;
@@ -118,23 +131,32 @@ class _RouteListPageState extends State<RouteListPage> {
 
   @override
   Widget build(BuildContext context) {
-    final byId = <String, ObservedRoute>{
-      for (final entry in widget.state.recentRoutes) entry.current.id: entry,
-      for (final entry in widget.state.activeRoutes.values)
-        entry.current.id: entry,
-    };
-    final routes = byId.values.toList()..sort(_newestFirst);
-    final agents = routes.map((route) => route.current.agent).toSet().toList()
-      ..sort();
+    final activeRoutes = widget.state.activeRoutes.values.toList()
+      ..sort(_newestFirst);
+    final activeIds = activeRoutes.map((route) => route.current.id).toSet();
+    final recentRoutes =
+        widget.state.recentRoutes
+            .where((route) => !activeIds.contains(route.current.id))
+            .toList()
+          ..sort(_newestFirst);
+    final allRoutes = [...activeRoutes, ...recentRoutes];
+    final active = activeRoutes
+        .where((route) => _matches(route, active: true))
+        .toList();
+    final recent = recentRoutes
+        .where((route) => _matches(route, active: false))
+        .toList();
+    final agents =
+        allRoutes.map((route) => route.current.agent).toSet().toList()..sort();
     final providers =
-        routes
+        allRoutes
             .map((route) => route.current.provider)
             .whereType<String>()
             .toSet()
             .toList()
           ..sort();
     final models =
-        routes
+        allRoutes
             .map((route) => route.current.model)
             .whereType<String>()
             .toSet()
@@ -143,181 +165,294 @@ class _RouteListPageState extends State<RouteListPage> {
     if (!agents.contains(_agent)) _agent = _allAgents;
     if (!providers.contains(_provider)) _provider = _allProviders;
     if (!models.contains(_model)) _model = _allModels;
-    final filtered = routes.where((route) {
-      final current = route.current;
-      if (_agent != _allAgents && current.agent != _agent) return false;
-      if (_provider != _allProviders && current.provider != _provider) {
-        return false;
-      }
-      if (_model != _allModels && current.model != _model) return false;
-      if (_result == '处理中' &&
-          !widget.state.activeRoutes.containsKey(current.id)) {
-        return false;
-      }
-      if (_result == '失败' && !route.failed) return false;
-      if (_result == '完成' &&
-          (route.failed ||
-              route.interrupted ||
-              widget.state.activeRoutes.containsKey(current.id))) {
-        return false;
-      }
-      return true;
-    }).toList();
-
-    return RefreshIndicator.adaptive(
-      onRefresh: widget.onRefresh,
-      child: CustomScrollView(
-        physics: const AlwaysScrollableScrollPhysics(),
-        slivers: [
-          SliverPadding(
-            padding: const EdgeInsets.fromLTRB(20, 18, 20, 12),
-            sliver: SliverToBoxAdapter(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text('路由活动', style: Theme.of(context).textTheme.titleLarge),
-                  const SizedBox(height: 6),
-                  Text(
-                    widget.instance == null
-                        ? '连接网关后显示实时路由'
-                        : '${widget.state.activeCount} 个请求处理中 · ${routes.length} 条本地观察',
-                    style: Theme.of(context).textTheme.bodySmall,
-                  ),
-                ],
-              ),
-            ),
+    return Scaffold(
+      appBar: AppBar(
+        title: const Text(AppCopy.recentRoutes),
+        actions: [
+          IconButton(
+            tooltip: '刷新路由',
+            onPressed: () => unawaited(widget.onRefresh()),
+            icon: const Icon(Icons.refresh_rounded),
           ),
-          if (widget.instance == null)
+        ],
+      ),
+      body: RefreshIndicator.adaptive(
+        onRefresh: widget.onRefresh,
+        child: CustomScrollView(
+          physics: const AlwaysScrollableScrollPhysics(),
+          slivers: [
             SliverPadding(
-              padding: const EdgeInsets.fromLTRB(20, 16, 20, 32),
+              padding: const EdgeInsets.fromLTRB(20, 12, 20, 8),
               sliver: SliverToBoxAdapter(
-                child: _NoGatewayCard(
-                  message: '添加远端 Magpie 网关后，可在这里按状态、Agent、供应商与模型实时查看路由记录。',
-                  onAddGateway: widget.onAddGateway,
-                ),
-              ),
-            )
-          else ...[
-            SliverToBoxAdapter(
-              child: SingleChildScrollView(
-                scrollDirection: Axis.horizontal,
-                padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 4),
-                child: Row(
-                  children: [
-                    for (final status in const ['全部结果', '处理中', '完成', '失败']) ...[
-                      ChoiceChip(
-                        label: Text(status == '全部结果' ? '全部' : status),
-                        selected: _result == status,
-                        visualDensity: VisualDensity.compact,
-                        onSelected: (_) => setState(() => _result = status),
-                      ),
-                      const SizedBox(width: 8),
-                    ],
-                    if (agents.isNotEmpty) ...[
-                      _DropdownFilterChip(
-                        label: _agent == _allAgents ? 'Agent' : _agent,
-                        active: _agent != _allAgents,
-                        onTap: () => _pickFilter(
-                          title: '按 Agent 筛选',
-                          current: _agent,
-                          options: [_allAgents, ...agents],
-                          onSelected: (value) => setState(() => _agent = value),
-                        ),
-                      ),
-                      const SizedBox(width: 8),
-                    ],
-                    if (providers.isNotEmpty) ...[
-                      _DropdownFilterChip(
-                        label:
-                            _provider == _allProviders ? 'Provider' : _provider,
-                        active: _provider != _allProviders,
-                        onTap: () => _pickFilter(
-                          title: '按 Provider 筛选',
-                          current: _provider,
-                          options: [_allProviders, ...providers],
-                          onSelected: (value) =>
-                              setState(() => _provider = value),
-                        ),
-                      ),
-                      const SizedBox(width: 8),
-                    ],
-                    if (models.isNotEmpty) ...[
-                      _DropdownFilterChip(
-                        label: _model == _allModels ? '模型' : _model,
-                        active: _model != _allModels,
-                        onTap: () => _pickFilter(
-                          title: '按模型筛选',
-                          current: _model,
-                          options: [_allModels, ...models],
-                          onSelected: (value) => setState(() => _model = value),
-                        ),
-                      ),
-                      const SizedBox(width: 8),
-                    ],
-                    if (_hasActiveFilters)
-                      ActionChip(
-                        avatar: const Icon(Icons.close_rounded, size: 16),
-                        label: const Text('重置'),
-                        visualDensity: VisualDensity.compact,
-                        onPressed: _resetFilters,
-                      ),
-                  ],
+                child: _RouteFreshness(
+                  isSynchronizing: widget.isSynchronizing,
+                  isStale: widget.isStale,
+                  lastSuccessfulReadAt: widget.lastSuccessfulReadAt,
                 ),
               ),
             ),
-            const SliverToBoxAdapter(child: SizedBox(height: 8)),
-            if (filtered.isEmpty)
+            if (widget.instance == null)
               SliverPadding(
-                padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 34),
+                padding: const EdgeInsets.fromLTRB(20, 8, 20, 32),
                 sliver: SliverToBoxAdapter(
-                  child: Center(
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Text(
-                          '当前没有符合条件的路由',
-                          style: Theme.of(context).textTheme.bodyMedium,
-                        ),
-                        if (_hasActiveFilters) ...[
-                          const SizedBox(height: 8),
-                          TextButton(
-                            onPressed: _resetFilters,
-                            child: const Text('清除筛选条件'),
-                          ),
-                        ],
-                      ],
-                    ),
+                  child: _NoGatewayCard(
+                    message: '添加远端 Magpie 网关后，可查看本机观察到的路由尝试。',
+                    onAddGateway: widget.onAddGateway,
                   ),
                 ),
               )
-            else
-              SliverPadding(
-                padding: const EdgeInsets.fromLTRB(20, 0, 20, 32),
-                sliver: SliverList.builder(
-                  itemCount: filtered.length,
-                  itemBuilder: (context, index) {
-                    final route = filtered[index];
-                    return _RouteRow(
-                      route: route,
-                      active: widget.state.activeRoutes
-                          .containsKey(route.current.id),
-                      ledgerRows: widget.ledgerRows,
-                      onTap: () => widget.onRouteSelected(route.current.id),
-                    );
-                  },
+            else ...[
+              SliverToBoxAdapter(
+                child: _buildFilters(agents, providers, models),
+              ),
+              const SliverToBoxAdapter(child: SizedBox(height: 8)),
+              _sectionHeading('处理中', active.length),
+              if (active.isEmpty)
+                _emptySection('当前筛选条件下没有观察到处理中路由')
+              else
+                _routeRows(active, isActive: true),
+              SliverToBoxAdapter(
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(20, 12, 20, 8),
+                  child: Divider(color: Theme.of(context).dividerColor),
                 ),
               ),
+              _sectionHeading('本机最近观察', recent.length),
+              SliverToBoxAdapter(
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(20, 4, 20, 12),
+                  child: Text(
+                    '这里只保留本机最近 20 条已观察记录。断连期间或本地数据清理后可能缺失，不能代表服务器完整历史。已结算请求和 Token 明细以「用量」中的请求账本为准。',
+                    style: Theme.of(context).textTheme.bodySmall,
+                  ),
+                ),
+              ),
+              if (recent.isEmpty)
+                _emptySection('当前筛选条件下没有本机最近观察')
+              else
+                _routeRows(recent, isActive: false),
+              SliverToBoxAdapter(
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(20, 0, 20, 26),
+                  child: Text(
+                    '标记为已取消的观察记录对应 HTTP 499；「跟踪中断」表示本机记录中断，无法据此确认请求结果。',
+                    style: Theme.of(context).textTheme.bodySmall,
+                  ),
+                ),
+              ),
+            ],
           ],
-        ],
+        ),
       ),
     );
   }
+
+  Widget _buildFilters(
+    List<String> agents,
+    List<String> providers,
+    List<String> models,
+  ) => SingleChildScrollView(
+    scrollDirection: Axis.horizontal,
+    padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 4),
+    child: Row(
+      children: [
+        for (final status in const [
+          _allResults,
+          _processing,
+          _completed,
+          _failed,
+          _cancelled,
+          _interrupted,
+        ]) ...[
+          ChoiceChip(
+            label: Text(status == _allResults ? '全部' : status),
+            selected: _result == status,
+            visualDensity: VisualDensity.compact,
+            onSelected: (_) => setState(() => _result = status),
+          ),
+          const SizedBox(width: 8),
+        ],
+        if (agents.isNotEmpty) ...[
+          _DropdownFilterChip(
+            label: _agent == _allAgents ? 'Agent' : _agent,
+            active: _agent != _allAgents,
+            onTap: () => _pickFilter(
+              title: '按 Agent 筛选',
+              current: _agent,
+              options: [_allAgents, ...agents],
+              onSelected: (value) => setState(() => _agent = value),
+            ),
+          ),
+          const SizedBox(width: 8),
+        ],
+        if (providers.isNotEmpty) ...[
+          _DropdownFilterChip(
+            label: _provider == _allProviders ? 'Provider' : _provider,
+            active: _provider != _allProviders,
+            onTap: () => _pickFilter(
+              title: '按 Provider 筛选',
+              current: _provider,
+              options: [_allProviders, ...providers],
+              onSelected: (value) => setState(() => _provider = value),
+            ),
+          ),
+          const SizedBox(width: 8),
+        ],
+        if (models.isNotEmpty) ...[
+          _DropdownFilterChip(
+            label: _model == _allModels ? '模型' : _model,
+            active: _model != _allModels,
+            onTap: () => _pickFilter(
+              title: '按模型筛选',
+              current: _model,
+              options: [_allModels, ...models],
+              onSelected: (value) => setState(() => _model = value),
+            ),
+          ),
+          const SizedBox(width: 8),
+        ],
+        if (_hasActiveFilters)
+          ActionChip(
+            avatar: const Icon(Icons.close_rounded, size: 16),
+            label: const Text('重置'),
+            visualDensity: VisualDensity.compact,
+            onPressed: _resetFilters,
+          ),
+      ],
+    ),
+  );
+
+  bool _matches(ObservedRoute route, {required bool active}) {
+    final current = route.current;
+    if (_agent != _allAgents && current.agent != _agent) return false;
+    if (_provider != _allProviders && current.provider != _provider) {
+      return false;
+    }
+    if (_model != _allModels && current.model != _model) return false;
+    return switch (_result) {
+      _allResults => true,
+      _processing => active,
+      _completed =>
+        !active && !route.failed && !route.interrupted && !route.cancelled,
+      _failed => !active && route.failed,
+      _cancelled => !active && route.cancelled,
+      _interrupted => !active && route.interrupted,
+      _ => true,
+    };
+  }
+
+  SliverToBoxAdapter _sectionHeading(
+    String title,
+    int count,
+  ) => SliverToBoxAdapter(
+    child: Padding(
+      padding: const EdgeInsets.fromLTRB(20, 8, 20, 8),
+      child: Row(
+        children: [
+          Expanded(
+            child: Text(title, style: Theme.of(context).textTheme.titleMedium),
+          ),
+          Text(count.toString(), style: Theme.of(context).textTheme.bodySmall),
+        ],
+      ),
+    ),
+  );
+
+  SliverPadding _emptySection(String message) => SliverPadding(
+    padding: const EdgeInsets.fromLTRB(20, 8, 20, 18),
+    sliver: SliverToBoxAdapter(
+      child: Text(message, style: Theme.of(context).textTheme.bodySmall),
+    ),
+  );
+
+  SliverPadding _routeRows(
+    List<ObservedRoute> routes, {
+    required bool isActive,
+  }) => SliverPadding(
+    padding: const EdgeInsets.fromLTRB(20, 0, 20, 4),
+    sliver: SliverList.builder(
+      itemCount: routes.length,
+      itemBuilder: (context, index) {
+        final route = routes[index];
+        return _RouteRow(
+          route: route,
+          active: isActive,
+          ledgerRows: widget.ledgerRows,
+          onTap: () => widget.onRouteSelected(route.current.id),
+        );
+      },
+    ),
+  );
 
   int _newestFirst(ObservedRoute left, ObservedRoute right) {
     final leftTime = left.current.time;
     final rightTime = right.current.time;
     if (leftTime == null || rightTime == null) return 0;
     return rightTime.compareTo(leftTime);
+  }
+}
+
+class _RouteFreshness extends StatelessWidget {
+  const _RouteFreshness({
+    required this.isSynchronizing,
+    required this.isStale,
+    required this.lastSuccessfulReadAt,
+  });
+
+  final bool isSynchronizing;
+  final bool isStale;
+  final DateTime? lastSuccessfulReadAt;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final palette = MagpieColors.of(context);
+    final label = isStale
+        ? isSynchronizing
+              ? AppCopy.reconnecting
+              : '数据可能已过期'
+        : isSynchronizing
+        ? AppCopy.syncPending
+        : lastSuccessfulReadAt == null
+        ? '等待首次读取'
+        : '观察流已同步';
+    final color = isStale || isSynchronizing ? palette.amber : palette.violet;
+    return Container(
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: theme.colorScheme.surface,
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: theme.dividerColor),
+      ),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Icon(Icons.sync_rounded, color: color, size: 19),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  label,
+                  style: theme.textTheme.bodyMedium?.copyWith(
+                    color: color,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+                const SizedBox(height: 3),
+                Text(
+                  lastSuccessfulReadAt == null
+                      ? '尚无成功读取记录'
+                      : '最近成功读取 ${formatShortTimestamp(lastSuccessfulReadAt!)}',
+                  style: theme.textTheme.bodySmall,
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
   }
 }
 
@@ -419,6 +554,8 @@ class _RouteRow extends StatelessWidget {
         ? palette.red
         : route.interrupted
         ? palette.quiet
+        : route.cancelled
+        ? palette.amber
         : active
         ? palette.violet
         : palette.green;
@@ -460,7 +597,9 @@ class _RouteRow extends StatelessWidget {
                           : route.failed
                           ? '失败'
                           : route.interrupted
-                          ? '跟踪中断'
+                          ? AppCopy.requestInterrupted
+                          : route.cancelled
+                          ? '已取消'
                           : '完成',
                       style: theme.textTheme.bodySmall?.copyWith(
                         color: color,

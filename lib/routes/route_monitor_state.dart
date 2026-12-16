@@ -22,7 +22,9 @@ class ObservedRoute {
 
   bool get interrupted => current.phase == 'dropped';
 
-  bool get failed => current.failed && !interrupted;
+  bool get cancelled => current.phase == 'done' && current.status == 499;
+
+  bool get failed => current.failed && !interrupted && !cancelled;
 
   factory ObservedRoute.fromSnapshot(
     RouteActivity activity, {
