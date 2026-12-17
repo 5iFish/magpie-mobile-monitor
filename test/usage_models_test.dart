@@ -96,6 +96,22 @@ void main() {
     },
   );
 
+  test('keeps the gateway quota pin as the stable account identity', () {
+    final quota = ProviderQuota.fromJson({
+      'provider': 'codex',
+      'name': 'ChatGPT',
+      'user': 'shared@example.invalid',
+      'pin': 'codex/account-2',
+      'kind': 'subscription',
+      'windows': [
+        {'name': '5 hours', 'remaining': 72},
+      ],
+    });
+
+    expect(quota.pin, 'codex/account-2');
+    expect(ProviderQuota.fromJson(quota.toJson()).pin, quota.pin);
+  });
+
   test('reads a ledger page as the gateway sends it', () {
     final page = UsageFeedPage.fromJson({
       'rows': [

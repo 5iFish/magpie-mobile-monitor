@@ -753,8 +753,7 @@ class QuotaReadings extends StatelessWidget {
     final watched = <ProviderQuota>{
       if (gateway != null && watchedIds.isNotEmpty)
         for (final q in quotas)
-          if (watchedIds.contains(QuotaFollowPreferences.identity(gateway, q)))
-            q,
+          if (follows.isFollowed(gateway, q)) q,
     };
     final suppliers = _quotaSuppliers(quotas);
     final summaries =
@@ -980,12 +979,9 @@ List<_QuotaAccountGroup> _quotaAccounts(_QuotaSupplierGroup supplier) {
 
 String _quotaAccountIdentity(ProviderQuota quota) {
   // Match the stable provider/source/account identity used by quota follows.
-  return jsonEncode([
-    quota.provider.trim(),
-    quota.kind.trim(),
-    quota.from.trim(),
-    quota.account.trim(),
-  ]);
+  // A gateway-provided pin distinguishes accounts whose display names or
+  // emails happen to be the same.
+  return jsonEncode(QuotaFollowPreferences.accountIdentityParts(quota));
 }
 
 bool _isAgyQuota(ProviderQuota quota) =>
