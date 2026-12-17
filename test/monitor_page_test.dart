@@ -334,6 +334,116 @@ void main() {
   );
 
   testWidgets(
+    'keeps same-provider accounts separate when their visible email matches',
+    (tester) async {
+      tester.view.physicalSize = const Size(320, 1800);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      final quotas = [
+        ProviderQuota.fromJson({
+          'provider': 'codex',
+          'name': 'Codex',
+          'user': 'shared@example.invalid',
+          'pin': 'codex/account-a',
+          'kind': 'subscription',
+          'windows': [
+            {'name': '5 hours', 'remaining': 28},
+            {'name': '7 days', 'remaining': 42},
+          ],
+        }),
+        ProviderQuota.fromJson({
+          'provider': 'codex',
+          'name': 'Codex',
+          'user': 'shared@example.invalid',
+          'pin': 'codex/account-b',
+          'kind': 'subscription',
+          'windows': [
+            {'name': '5 hours', 'remaining': 74},
+            {'name': '7 days', 'remaining': 19},
+          ],
+        }),
+      ];
+
+      for (final expanded in [false, true]) {
+        await tester.pumpWidget(
+          MaterialApp(
+            home: Scaffold(
+              body: ListView(
+                children: [
+                  QuotaReadings(
+                    quotas: quotas,
+                    observedAt: null,
+                    isStale: false,
+                    expanded: expanded,
+                  ),
+                ],
+              ),
+            ),
+          ),
+        );
+
+        final firstCard = find.byKey(const ValueKey('quota-account-card-0'));
+        final secondCard = find.byKey(const ValueKey('quota-account-card-1'));
+        expect(firstCard, findsOneWidget);
+        expect(secondCard, findsOneWidget);
+        expect(
+          find.descendant(of: firstCard, matching: find.text('28%')),
+          findsOneWidget,
+        );
+        expect(
+          find.descendant(of: firstCard, matching: find.text('42%')),
+          findsOneWidget,
+        );
+        expect(
+          find.descendant(of: secondCard, matching: find.text('74%')),
+          findsOneWidget,
+        );
+        expect(
+          find.descendant(of: secondCard, matching: find.text('19%')),
+          findsOneWidget,
+        );
+        expect(
+          tester.getTopLeft(firstCard).dy,
+          lessThan(tester.getTopLeft(secondCard).dy),
+        );
+        expect(tester.takeException(), isNull);
+      }
+    },
+  );
+
+  testWidgets('shows a clear empty state when accounts have no quota readings', (
+    tester,
+  ) async {
+    final quota = ProviderQuota.fromJson({
+      'provider': 'codex',
+      'name': 'ChatGPT',
+      'user': 'shared@example.invalid',
+      'pin': 'codex/account-a',
+      'kind': 'subscription',
+      'windows': const [],
+    });
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: QuotaReadings(
+            quotas: [quota],
+            observedAt: DateTime(2026, 12, 10, 12),
+            isStale: true,
+            expanded: true,
+          ),
+        ),
+      ),
+    );
+
+    expect(find.text('远端没有可用额度读数'), findsOneWidget);
+    expect(find.text('读数可能已过期'), findsOneWidget);
+    expect(find.byKey(const ValueKey('quota-account-card-0')), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets(
     'keeps a single account in the compact layout without an account card',
     (tester) async {
       final quota = _quota('claude', '5 hours', 64, account: 'single-seat');
@@ -1319,12 +1429,14 @@ ProviderQuota _quota(
   double? remaining, {
   DateTime? resetAt,
   String account = '',
+  String pin = '',
   String kind = 'subscription',
   String from = '',
 }) => ProviderQuota(
   provider: provider,
   name: provider,
   account: account,
+  pin: pin,
   from: from,
   plan: null,
   kind: kind,

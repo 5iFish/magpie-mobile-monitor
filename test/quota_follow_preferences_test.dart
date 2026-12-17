@@ -33,6 +33,37 @@ void main() {
     },
   );
 
+  test('uses the gateway pin when two accounts share one visible email', () {
+    final first = _quota(
+      name: 'Shared seat',
+      user: 'shared@example.invalid',
+      pin: 'codex/account-a',
+    );
+    final second = _quota(
+      name: 'Shared seat',
+      user: 'shared@example.invalid',
+      pin: 'codex/account-b',
+    );
+
+    final firstId = QuotaFollowPreferences.identity(gateway.id, first);
+    final secondId = QuotaFollowPreferences.identity(gateway.id, second);
+
+    expect(firstId, isNot(secondId));
+    expect(firstId, isNot(contains('account-a')));
+    expect(secondId, isNot(contains('shared@example.invalid')));
+  });
+
+  test('retains an old follow when a later response supplies its pin', () {
+    final old = _quota(user: 'seat@example.invalid');
+    final current = _quota(
+      user: 'seat@example.invalid',
+      pin: 'codex/account-a',
+    );
+    final preferences = const QuotaFollowPreferences().toggle(gateway.id, old);
+
+    expect(preferences.isFollowed(gateway.id, current), isTrue);
+  });
+
   test(
     'watch state is isolated by gateway and round trips with a clamped cap',
     () {
@@ -70,11 +101,16 @@ void main() {
   });
 }
 
-ProviderQuota _quota({String name = 'Subscription', required String user}) =>
+ProviderQuota _quota({
+  String name = 'Subscription',
+  required String user,
+  String pin = '',
+}) =>
     ProviderQuota.fromJson({
       'provider': 'agy-cpa',
       'name': name,
       'user': user,
+      'pin': pin,
       'from': 'subscription',
       'kind': 'subscription',
       'windows': const [],

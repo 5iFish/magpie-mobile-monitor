@@ -395,6 +395,7 @@ class ProviderQuota {
     required this.provider,
     required this.name,
     this.account = '',
+    this.pin = '',
     this.from = '',
     required this.plan,
     required this.kind,
@@ -408,6 +409,12 @@ class ProviderQuota {
   final String name;
   final String? plan;
   final String account;
+  /// The gateway's stable account/key identity, when it can identify one.
+  ///
+  /// `/v1/magpie/quotas` calls this `pin` and uses the same value as
+  /// `/v1/magpie/accounts` and `X-Magpie-Account`. Older gateways and remote
+  /// cards may omit it, so callers must retain the account fallback.
+  final String pin;
   final String from;
   final String kind;
   final DateTime? asOf;
@@ -419,6 +426,7 @@ class ProviderQuota {
     'provider': provider,
     'name': name,
     'user': account,
+    'pin': pin,
     'from': from,
     'plan': plan,
     'kind': kind,
@@ -437,6 +445,7 @@ class ProviderQuota {
           (json['user'] ?? json['seat'] ?? json['alias'] ?? json['name'])
               as String? ??
           '',
+      pin: json['pin'] is String ? json['pin'] as String : '',
       from: json['from'] as String? ?? '',
       plan: json['plan'] is String ? json['plan'] as String : null,
       kind: json['kind'] is String ? json['kind'] as String : '',

@@ -21,8 +21,11 @@ class QuotaFollowPreferences {
   Set<String> forGateway(String gatewayId) =>
       followedByGateway[gatewayId] ?? const {};
 
-  bool isFollowed(String gatewayId, ProviderQuota quota) =>
-      forGateway(gatewayId).contains(identity(gatewayId, quota));
+  bool isFollowed(String gatewayId, ProviderQuota quota) {
+    final followed = forGateway(gatewayId);
+    return followed.contains(identity(gatewayId, quota)) ||
+        followed.contains(legacyIdentity(gatewayId, quota));
+  }
 
   QuotaFollowPreferences setMaxItems(int count) => QuotaFollowPreferences(
     maxItems: count.clamp(1, 5),
@@ -34,7 +37,13 @@ class QuotaFollowPreferences {
     final next = Map<String, Set<String>>.of(followedByGateway);
     final keys = Set<String>.of(next[gatewayId] ?? const {});
     final id = identity(gatewayId, quota);
-    if (!keys.add(id)) keys.remove(id);
+    final legacy = legacyIdentity(gatewayId, quota);
+    if (keys.remove(id) || keys.remove(legacy)) {
+      keys.remove(id);
+      keys.remove(legacy);
+    } else {
+      keys.add(id);
+    }
     next[gatewayId] = keys;
     return QuotaFollowPreferences(
       maxItems: maxItems,
@@ -98,13 +107,38 @@ class QuotaFollowPreferences {
 
   /// A display-safe identity for one gateway subscription/account, never its key.
   static String identity(String gatewayId, ProviderQuota quota) {
-    final canonical = jsonEncode([
+    return _digest([gatewayId.trim(), ...accountIdentityParts(quota)]);
+  }
+
+  /// Identity used before the gateway exposed `pin`. It lets a previously
+  /// followed account remain followed after a newer response gains a pin.
+  static String legacyIdentity(String gatewayId, ProviderQuota quota) {
+    return _digest([
       gatewayId.trim(),
       quota.provider.trim(),
       quota.kind.trim(),
       quota.from.trim(),
       quota.account.trim(),
     ]);
-    return sha256.convert(utf8.encode(canonical)).toString();
   }
+
+  /// The stable fields that identify one quota account within a gateway.
+  ///
+  /// Newer gateways provide `pin`, which is the account/key identity used by
+  /// `/v1/magpie/accounts` and `X-Magpie-Account`. Keeping the older account
+  /// fields as the fallback lets cached responses and preferences from older
+  /// gateways continue to match.
+  static List<String> accountIdentityParts(ProviderQuota quota) {
+    final pin = quota.pin.trim();
+    return [
+      quota.provider.trim(),
+      quota.kind.trim(),
+      quota.from.trim(),
+      if (pin.isEmpty) quota.account.trim(),
+      if (pin.isNotEmpty) ...['pin', pin],
+    ];
+  }
+
+  static String _digest(List<String> parts) =>
+      sha256.convert(utf8.encode(jsonEncode(parts))).toString();
 }
